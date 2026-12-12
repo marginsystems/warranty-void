@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { ArchiveAudioEngine } from './audio/archive-audio.ts';
 import { reportContractorScore, reportEscapeSpeedrun, resetScoreReporter } from './game/owa-bridge.ts';
@@ -396,7 +397,10 @@ async function boot(): Promise<void> {
 
   // 5. Async Load Cycles-Baked Archive GLB + 3 Lightmaps + Specular HDR + Sculpted Monsters!
   try {
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('./draco/');
     const gltfLoader = new GLTFLoader();
+    gltfLoader.setDRACOLoader(dracoLoader);
     const hdrLoader = new HDRLoader();
     const pmrem = new THREE.PMREMGenerator(renderer);
 
@@ -415,6 +419,7 @@ async function boot(): Promise<void> {
     scene.environment = envRT.texture;
     envHdr.dispose();
     pmrem.dispose();
+    dracoLoader.dispose();
 
     const refs = applyCyclesLightmapsToArchive(archiveGltf.scene, manifest, lightmaps);
     exitSignMat = refs.exitSignMat;

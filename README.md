@@ -1,6 +1,16 @@
-# WARRANTY VOID
+# Warranty Void
+
+**Play it now:** [warranty-void.openwebarcade.com](https://warranty-void.openwebarcade.com) · [Open Web Arcade listing](https://openwebarcade.com/games/warranty-void)
+
+[![Listed on Open Web Arcade](https://openwebarcade.com/badge.svg)](https://openwebarcade.com/games/warranty-void)
 
 **A Cycles-baked first-person comedy-horror stealth game where the monster is real, the dread is real, and every weapon issued to you is a hilarious piece of defective contractor junk.**
+
+![Warranty Void — Confetti Shotgun vs. The Librarian](docs/cover.jpg)
+
+| Gary "The Walker" — Frozen Mid-Jazz-Hands | Exit Shutter 60A Breaker Panel & Tactical Chicken |
+| --- | --- |
+| ![Gary frozen mid-jazz-hands](docs/gary-jazz-hands.jpg) | ![Exit shutter 60A breaker panel](docs/fuse-breaker.jpg) |
 
 You are the night-shift employee of the cheapest monster-removal contractor in town, locked inside the **Grand Municipal Archive**. Find **5 glowing ceramic fuses**, slot them into the **South Exit Shutter Breaker Panel**, and escape before your shift gets terminated.
 
