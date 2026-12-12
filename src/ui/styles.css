@@ -38,10 +38,10 @@ canvas.wv-canvas {
   visibility: hidden;
 }
 
-/* Top-left Manilla Dispatch Tag */
+/* Top-left Manilla Dispatch Tag (clears OWA full-page corner chip) */
 .wv-ticket {
   position: absolute;
-  top: 16px;
+  top: 54px;
   left: 16px;
   background: rgba(235, 222, 190, 0.92);
   color: #1f1913;
