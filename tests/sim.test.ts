@@ -1,0 +1,278 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { WarrantyVoidSim, NOISE_RADII, type PlayerInput } from '../src/sim/game-sim.ts';
+import { LAYOUT } from '../src/sim/layout.ts';
+import type { SimEvent } from '../src/sim/types.ts';
+
+function idleInput(yaw = 0): PlayerInput {
+  return { forward: 0, right: 0, yaw, pitch: 0, sprint: false, crouch: false };
+}
+
+test('A* NavGrid connects player spawn to every room, patrol waypoint, breaker, phone, and all 5 fuses', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  const start = LAYOUT.playerSpawn;
+
+  for (const fuse of LAYOUT.fuses) {
+    const path = sim.nav.findPath(start.x, start.z, fuse.x, fuse.z);
+    assert.ok(path.length > 0, `Expected valid A* path from spawn to ${fuse.id} (${fuse.label})`);
+  }
+
+  for (const wp of LAYOUT.patrolWaypoints) {
+    const path = sim.nav.findPath(start.x, start.z, wp.x, wp.z);
+    assert.ok(path.length > 0, `Expected valid A* path from spawn to patrol waypoint ${wp.id}`);
+  }
+
+  const toBreaker = sim.nav.findPath(start.x, start.z, LAYOUT.breakerPanel.interactPos.x, LAYOUT.breakerPanel.interactPos.z);
+  assert.ok(toBreaker.length > 0, 'Expected valid A* path to breaker panel');
+
+  const toPhone = sim.nav.findPath(start.x, start.z, LAYOUT.deskPhone.interactPos.x, LAYOUT.deskPhone.interactPos.z);
+  assert.ok(toPhone.length > 0, 'Expected valid A* path to reception desk phone');
+});
+
+test('Acoustic system: crouch is silent while sprint and flashlight smack alert The Librarian into SHUSH then INVESTIGATE_SPRINT', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  sim.reset('librarian', 'playing');
+  // Place Librarian within 8m of player (outside walk 5.5m, inside sprint 13m & smack 14m)
+  sim.monster.x = 0.0;
+  sim.monster.z = -1.0;
+  sim.player.x = 0.0;
+  sim.player.z = 6.5;
+
+  // Crouch walking emits ZERO noises
+  for (let i = 0; i < 20; i++) {
+    const evs = sim.step(0.05, { forward: 1, right: 0, yaw: 0, pitch: 0, sprint: false, crouch: true });
+    assert.equal(evs.filter((e) => e.type === 'noise').length, 0, 'Crouch walking must be silent');
+  }
+  assert.equal(sim.monster.librarianState, 'PATROL');
+
+  // Smacking flashlight emits 14m noise -> Librarian hears it and enters SHUSH windup!
+  const smackEvents: SimEvent[] = [];
+  sim.smackFlashlight(smackEvents);
+  assert.ok(smackEvents.some((e) => e.type === 'noise' && e.radius === NOISE_RADII.flashlight_smack.radius));
+  assert.equal(sim.monster.librarianState, 'SHUSH');
+
+  // After 1.0s windup, Librarian transitions to INVESTIGATE_SPRINT
+  for (let i = 0; i < 12; i++) {
+    sim.step(0.1, idleInput(0));
+  }
+  assert.equal(sim.monster.librarianState, 'INVESTIGATE_SPRINT');
+});
+
+test('Confetti Shotgun mesmerizes The Librarian into DISTRACTED and awards decoy points', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  sim.reset('librarian', 'playing');
+  sim.player.x = 0.0;
+  sim.player.z = 1.8;
+  sim.player.yaw = 0; // looking North (-Z)
+  sim.monster.x = 0.0;
+  sim.monster.z = -1.2;
+
+  sim.selectWeapon('confetti_shotgun');
+  const fireEvents: SimEvent[] = [];
+  const res = sim.useEquippedWeapon(fireEvents);
+  assert.equal(res.fired, true);
+  assert.equal(sim.confettiZones.length, 1);
+
+  // Step simulation so Librarian reacts to confetti zone
+  let bonusAwarded = false;
+  for (let i = 0; i < 20; i++) {
+    const evs = sim.step(0.1, idleInput(0));
+    if (evs.some((e) => e.type === 'decoy_bonus')) bonusAwarded = true;
+  }
+  assert.equal(sim.monster.librarianState, 'DISTRACTED');
+  assert.equal(sim.monster.distractKind, 'confetti');
+  assert.ok(bonusAwarded && sim.stats.score >= 150);
+});
+
+test('Rubber Chicken bounces with rigid-body physics, emits squawks, lures Librarian, and can be picked back up', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  sim.reset('librarian', 'playing');
+  sim.player.x = 0.0;
+  sim.player.z = 5.0;
+  sim.monster.x = 0.0;
+  sim.monster.z = -1.0;
+
+  sim.selectWeapon('rubber_chicken');
+  const evs: SimEvent[] = [];
+  const res = sim.useEquippedWeapon(evs);
+  assert.equal(res.fired, true);
+  assert.equal(sim.player.hasChicken, false);
+  assert.equal(sim.projectiles.length, 1);
+
+  let bounceCount = 0;
+  for (let i = 0; i < 50; i++) {
+    const stepEvs = sim.step(0.05, idleInput(0));
+    bounceCount += stepEvs.filter((e) => e.type === 'chicken_bounce').length;
+  }
+  assert.ok(bounceCount >= 1, 'Thrown rubber chicken must bounce and squawk');
+
+  // Move player next to chicken and pick it up
+  const chicken = sim.projectiles[0];
+  sim.player.x = chicken.x;
+  sim.player.z = chicken.z;
+  const pickEvs: SimEvent[] = [];
+  const prompt = sim.interact(pickEvs);
+  assert.equal(prompt?.kind, 'chicken');
+  assert.equal(sim.player.hasChicken, true);
+});
+
+test('Gary freezes in a pose while observed, drains composure into blink, and stalks ONLY when unobserved or blinking', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'gary');
+  sim.reset('gary', 'playing');
+  // Clear unobstructed central hall sightline!
+  sim.player.x = 0.0;
+  sim.player.z = 2.0;
+  sim.player.yaw = 0; // looking North (-Z) directly at Gary
+  sim.monster.x = 0.0;
+  sim.monster.z = -2.0;
+
+  // Looking right at Gary -> must freeze immediately and NOT move!
+  const startZ = sim.monster.z;
+  for (let i = 0; i < 10; i++) {
+    sim.step(0.05, idleInput(0));
+  }
+  assert.equal(sim.monster.garyState, 'FROZEN_POSE');
+  assert.equal(sim.monster.z, startZ, 'Gary must not move while observed');
+  assert.ok(sim.player.composure < 1.0, 'Staring at Gary must drain composure');
+
+  // Keep staring until involuntary blink triggers!
+  let blinked = false;
+  for (let i = 0; i < 90; i++) {
+    const evs = sim.step(0.05, idleInput(0));
+    if (evs.some((e) => e.type === 'player_blink')) {
+      blinked = true;
+      break;
+    }
+  }
+  assert.ok(blinked, 'Staring at Gary long enough must trigger an involuntary blink');
+
+  // Step during the 0.45s blink -> Gary advances toward player!
+  for (let i = 0; i < 5; i++) {
+    sim.step(0.05, idleInput(0));
+  }
+  assert.ok(sim.monster.z > startZ + 0.3, 'Gary must advance during involuntary blink');
+
+  // Turn completely away (yaw = PI, looking South) -> Gary stalks rapidly!
+  const beforeAwayZ = sim.monster.z;
+  for (let i = 0; i < 6; i++) {
+    sim.step(0.05, idleInput(Math.PI));
+  }
+  assert.equal(sim.monster.garyState, 'STALK');
+  assert.ok(sim.monster.z > beforeAwayZ + 0.4, 'Gary must stalk when player turns away');
+});
+
+test('Complete 5-fuse pickup -> breaker install -> exit shutter open -> escape win condition & scoring', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  sim.reset('librarian', 'playing');
+  // Keep Librarian far away while testing win flow
+  sim.monster.x = 10.0;
+  sim.monster.z = -7.5;
+
+  const evs: SimEvent[] = [];
+  for (const f of sim.fuses) {
+    sim.player.x = f.x;
+    sim.player.z = f.z;
+    const p = sim.interact(evs);
+    assert.equal(p?.kind, 'fuse');
+  }
+  assert.equal(sim.player.fusesHeld, 5);
+  assert.equal(sim.stats.fusesCollected, 5);
+
+  // Install all 5 fuses at Breaker Panel
+  sim.player.x = LAYOUT.breakerPanel.interactPos.x;
+  sim.player.z = LAYOUT.breakerPanel.interactPos.z;
+  const bp = sim.interact(evs);
+  assert.equal(bp?.kind, 'breaker');
+  assert.equal(sim.stats.fusesInstalled, 5);
+  assert.equal(sim.shutterOpen, true);
+
+  // Let shutter open and step through exit threshold
+  sim.player.x = LAYOUT.exitShutter.x;
+  sim.player.z = LAYOUT.exitShutter.z - 0.5;
+  for (let i = 0; i < 20; i++) {
+    sim.step(0.1, idleInput(Math.PI));
+  }
+  assert.equal(sim.mode, 'won');
+  assert.ok(sim.stats.score >= 2500, 'Winning must award fuse + escape + speedrun/zero-smack bonuses');
+});
+
+test('Reception Desk Phone hold music lures and hypnotizes The Librarian (+300 bonus)', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  sim.reset('librarian', 'playing');
+  sim.player.x = LAYOUT.deskPhone.interactPos.x;
+  sim.player.z = LAYOUT.deskPhone.interactPos.z;
+  // Place Librarian nearby in foyer/hall within 22m radius
+  sim.monster.x = 2.0;
+  sim.monster.z = 5.5;
+
+  const evs: SimEvent[] = [];
+  const prompt = sim.interact(evs);
+  assert.equal(prompt?.kind, 'phone');
+  assert.ok(sim.phoneActiveTimer > 13.0);
+
+  // Move player safely away so Librarian focuses on the hold music!
+  sim.player.x = -8.0;
+  sim.player.z = -5.0;
+
+  let hypnotized = false;
+  for (let i = 0; i < 60; i++) {
+    const stepEvs = sim.step(0.1, idleInput(0));
+    if (stepEvs.some((e) => e.type === 'decoy_bonus' && (e.points ?? 0) >= 300)) {
+      hypnotized = true;
+    }
+  }
+  assert.ok(hypnotized, 'Hold music should hypnotize The Librarian and award +300 bonus');
+  assert.equal(sim.monster.librarianState, 'DISTRACTED');
+  assert.equal(sim.monster.distractKind, 'hold_music');
+});
+
+test('Surplus Dud Grenade delays 35-48s, stuns monster for 12s (+400), and kills forgetful player nearby', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  sim.setSeed(42);
+  sim.reset('librarian', 'playing');
+  sim.player.x = 0.0;
+  sim.player.z = 4.5;
+  sim.monster.x = 0.0;
+  sim.monster.z = 0.0;
+
+  sim.selectWeapon('dud_grenade');
+  const fireEvs: SimEvent[] = [];
+  const res = sim.useEquippedWeapon(fireEvs);
+  assert.equal(res.fired, true);
+  assert.equal(sim.player.grenadeAmmo, 1);
+
+  const gren = sim.projectiles[0];
+  assert.ok(gren.fuseTimer >= 35.0 && gren.fuseTimer <= 48.0, 'Dud fuse must be 35-48 seconds');
+
+  // Fast-forward to 1.5s before blast; place monster near grenade & player safely far away
+  gren.fuseTimer = 1.5;
+  gren.settled = true;
+  sim.monster.x = gren.x + 1.2;
+  sim.monster.z = gren.z;
+  sim.player.x = -9.5;
+  sim.player.z = 6.0;
+
+  let blasted = false;
+  for (let i = 0; i < 20; i++) {
+    const evs = sim.step(0.1, idleInput(0));
+    if (evs.some((e) => e.type === 'grenade_blast')) blasted = true;
+  }
+  assert.ok(blasted, 'Dud grenade must eventually detonate');
+  assert.equal(sim.monster.librarianState, 'STUNNED');
+  assert.ok(sim.monster.stunTimer > 10.0);
+  assert.ok(sim.stats.score >= 400);
+
+  // Now throw second grenade and leave player standing right on top of it when it detonates!
+  sim.selectWeapon('dud_grenade');
+  sim.useEquippedWeapon([]);
+  const g2 = sim.projectiles[sim.projectiles.length - 1];
+  g2.fuseTimer = 0.2;
+  g2.settled = true;
+  sim.player.x = g2.x + 0.5;
+  sim.player.z = g2.z;
+  for (let i = 0; i < 5; i++) {
+    sim.step(0.1, idleInput(0));
+  }
+  assert.equal(sim.mode, 'dead');
+  assert.equal(sim.stats.causeOfDeath, 'Forgotten Dud Grenade');
+});

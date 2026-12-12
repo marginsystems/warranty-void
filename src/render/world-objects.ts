@@ -1,0 +1,977 @@
+import * as THREE from 'three';
+import type { WarrantyVoidSim } from '../sim/game-sim.ts';
+import type { LayoutData } from '../sim/types.ts';
+import {
+  createArchivePortraitTexture,
+  createBrassPlaqueTexture,
+  createBreakerPanelPbr,
+  createLibraryDamaskPbr,
+  createWalnutWoodPbr,
+} from './pbr-textures.ts';
+
+interface ConfettiParticle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  avx: number;
+  avy: number;
+  avz: number;
+  settled: boolean;
+  life: number;
+  maxLife: number;
+}
+
+interface SoundRing {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  maxAge: number;
+  maxRadius: number;
+}
+
+interface SparkParticle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  maxAge: number;
+}
+
+interface MusicNoteSprite {
+  sprite: THREE.Sprite;
+  phase: number;
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+}
+
+function createWarrantyCardTexture(title: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 160;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#ead9b3';
+  ctx.fillRect(0, 0, 256, 160);
+  ctx.strokeStyle = '#6c5234';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(8, 8, 240, 144);
+  ctx.fillStyle = '#a81e1e';
+  ctx.font = 'bold 26px "Courier New", monospace';
+  ctx.fillText('WARRANTY VOID', 22, 48);
+  ctx.fillStyle = '#282018';
+  ctx.font = 'bold 18px "Courier New", monospace';
+  ctx.fillText(title.slice(0, 20), 22, 92);
+  ctx.font = '14px "Courier New", monospace';
+  ctx.fillText('NO REFUNDS / AS-IS', 22, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createMusicNoteTexture(glyph: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.font = 'bold 46px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = '#3dff9a';
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = '#c8ffe2';
+  ctx.fillText(glyph, 32, 34);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Dynamic & Architectural Hero World Objects:
+ * - Museum-grade Central Reading Hall centerpiece wall (damask paneling, mahogany wainscoting,
+ *   gilded Victorian Archivist oil portrait, brass dedication plaque, flickering antique wall sconces!)
+ * - Dark mahogany library aisle endcaps + brass Dewey index plaques on tall book stacks!
+ * - Industrial 60A painted-steel Exit Shutter Breaker Panel with copper fuse clips & spark flashes!
+ * - Corrugated Steel Exit Shutter, 5 glowing Ceramic Fuses, 4 Warranty Cards,
+ *   Reception Phone with animated floating musical note particles, 3D Instanced Confetti & Dust Motes.
+ */
+export class WorldDynamicObjects {
+  readonly group = new THREE.Group();
+
+  private readonly shutterDoor: THREE.Group;
+  private readonly shutterBaseY: number;
+  private readonly breakerLeds: THREE.MeshStandardMaterial[] = [];
+  private readonly breakerFuses: THREE.Mesh[] = [];
+  private readonly breakerLever: THREE.Group;
+  private readonly breakerLight: THREE.PointLight;
+  private readonly breakerSparkLight: THREE.PointLight;
+  private readonly breakerPos = new THREE.Vector3();
+  private sparkFlashTimer = 0;
+  private readonly sparks: SparkParticle[] = [];
+
+  private readonly sconceLights: THREE.PointLight[] = [];
+
+  private readonly fuseMeshes = new Map<string, { root: THREE.Group; light: THREE.PointLight }>();
+  private readonly cardMeshes = new Map<string, THREE.Mesh>();
+  private readonly projectileMeshes = new Map<number, THREE.Group>();
+
+  private readonly phoneRingMesh: THREE.Mesh;
+  private readonly phoneLight: THREE.PointLight;
+  private readonly musicNotes: MusicNoteSprite[] = [];
+
+  // Confetti InstancedMesh
+  private readonly confettiMesh: THREE.InstancedMesh;
+  private readonly confettiParticles: ConfettiParticle[] = [];
+  private readonly confettiMax = 360;
+  private readonly dummy = new THREE.Object3D();
+
+  // Blast flash sphere
+  private readonly blastSphere: THREE.Mesh;
+  private readonly blastMat: THREE.MeshBasicMaterial;
+  private blastTimer = 0;
+
+  // Acoustic floor rings
+  private readonly soundRings: SoundRing[] = [];
+  private readonly ringGeo = new THREE.RingGeometry(0.84, 1.0, 32);
+
+  // Floating atmospheric dust motes
+  private readonly dustPoints: THREE.Points;
+
+  constructor(layout: LayoutData) {
+    this.ringGeo.rotateX(-Math.PI * 0.5);
+
+    const walnutPbr = createWalnutWoodPbr();
+    const matMahogany = new THREE.MeshStandardMaterial({
+      map: walnutPbr.map,
+      bumpMap: walnutPbr.bumpMap,
+      bumpScale: 0.008,
+      roughnessMap: walnutPbr.roughnessMap,
+      color: new THREE.Color(0x5b3b28),
+      roughness: 0.56,
+      metalness: 0.06,
+    });
+    const matBrass = new THREE.MeshStandardMaterial({
+      color: 0xc99c42,
+      roughness: 0.28,
+      metalness: 0.90,
+    });
+    const matCopper = new THREE.MeshStandardMaterial({
+      color: 0xd47b46,
+      roughness: 0.25,
+      metalness: 0.92,
+    });
+
+    // -------------------------------------------------------------
+    // 0A. HERO CENTRAL READING HALL CENTERPIECE WALL (Z = -3.61)
+    //     Replaces blank grey wall behind The Librarian & Gary with museum-grade architecture!
+    // -------------------------------------------------------------
+    this.buildHeroCentralWall(matMahogany, matBrass);
+
+    // -------------------------------------------------------------
+    // 0B. LIBRARY BOOKSTACK ENDCAPS & BRASS DEWEY PLAQUES
+    //     Dresses exposed blond-wood end panels (e.g. shelf_nw in West Stacks corridor!)
+    // -------------------------------------------------------------
+    this.buildBookstackEndcaps(layout, matMahogany, matBrass);
+
+    // -------------------------------------------------------------
+    // 1. MOVABLE CORRUGATED STEEL EXIT SHUTTER
+    // -------------------------------------------------------------
+    const sh = layout.exitShutter;
+    this.shutterDoor = new THREE.Group();
+    this.shutterBaseY = 0;
+    const matSteel = new THREE.MeshStandardMaterial({ color: 0x30353c, roughness: 0.44, metalness: 0.80 });
+    const matRib = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.52, metalness: 0.76 });
+    const matHazard = new THREE.MeshStandardMaterial({ color: 0xd9a014, roughness: 0.45, metalness: 0.15 });
+
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(sh.width, sh.height, 0.08), matSteel);
+    slab.position.set(0, sh.height * 0.5, 0);
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    this.shutterDoor.add(slab);
+
+    for (let i = 0; i < 11; i++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(sh.width - 0.04, 0.055, 0.105), matRib);
+      slat.position.set(0, 0.24 + i * 0.23, 0);
+      this.shutterDoor.add(slat);
+    }
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(sh.width - 0.06, 0.14, 0.12), matHazard);
+    bar.position.set(0, 0.09, 0);
+    this.shutterDoor.add(bar);
+
+    this.shutterDoor.position.set(sh.x, this.shutterBaseY, sh.z - 0.08);
+    this.group.add(this.shutterDoor);
+
+    // -------------------------------------------------------------
+    // 2. INDUSTRIAL 60A WEATHRED-STEEL 5-SLOT BREAKER PANEL
+    // -------------------------------------------------------------
+    const bp = layout.breakerPanel;
+    const bpGroup = new THREE.Group();
+    bpGroup.position.set(bp.x, bp.y, bp.z - 0.10);
+    this.breakerPos.set(bp.x, bp.y + 0.05, bp.z - 0.22);
+
+    const breakerPbr = createBreakerPanelPbr();
+    const matBreakerFace = new THREE.MeshStandardMaterial({
+      map: breakerPbr.map,
+      bumpMap: breakerPbr.bumpMap,
+      bumpScale: 0.012,
+      roughnessMap: breakerPbr.roughnessMap,
+      roughness: 0.54,
+      metalness: 0.68,
+    });
+    // Faceplate flush over cabinet front (facing -Z toward player!)
+    const faceplate = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.96, 0.03), matBreakerFace);
+    faceplate.position.set(0, 0, 0.005);
+    faceplate.receiveShadow = true;
+    bpGroup.add(faceplate);
+
+    const matPorcelain = new THREE.MeshStandardMaterial({ color: 0x161414, roughness: 0.32, metalness: 0.12 });
+    const matFuseLit = new THREE.MeshStandardMaterial({
+      color: 0xffe4a0,
+      emissive: new THREE.Color(0xff9c24),
+      emissiveIntensity: 3.1,
+      roughness: 0.2,
+    });
+
+    for (let i = 0; i < 5; i++) {
+      const sx = -0.245 + i * 0.122;
+      // Industrial bezel + Red -> Emerald Green LED indicator!
+      const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.005, 8, 16), matSteel);
+      bezel.position.set(sx, 0.23, -0.015);
+      bpGroup.add(bezel);
+
+      const ledMat = new THREE.MeshStandardMaterial({
+        color: 0xff2620,
+        emissive: new THREE.Color(0xff1e18),
+        emissiveIntensity: 3.4,
+        roughness: 0.2,
+      });
+      this.breakerLeds.push(ledMat);
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.020, 12, 8), ledMat);
+      led.position.set(sx, 0.23, -0.020);
+      bpGroup.add(led);
+
+      // Recessed dark porcelain fuse cradle + upper & lower copper spring clips!
+      const cradle = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.21, 0.045), matPorcelain);
+      cradle.position.set(sx, 0.02, -0.014);
+      bpGroup.add(cradle);
+
+      for (const cy of [-0.075, 0.075]) {
+        const clip = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.026, 0.036), matCopper);
+        clip.position.set(sx, 0.02 + cy, -0.032);
+        bpGroup.add(clip);
+      }
+
+      // Physical installed ceramic fuse cartridge (with brass end caps!)
+      const fuseMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.020, 0.145, 14), matFuseLit);
+      fuseMesh.position.set(sx, 0.02, -0.038);
+      fuseMesh.visible = false;
+      bpGroup.add(fuseMesh);
+      this.breakerFuses.push(fuseMesh);
+    }
+
+    // Chunky Master Exit Lever on right side of breaker cabinet
+    this.breakerLever = new THREE.Group();
+    this.breakerLever.position.set(0.41, -0.14, -0.01);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.28, 8), matBrass);
+    arm.position.set(0, 0.14, -0.04);
+    this.breakerLever.add(arm);
+    const handle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.024, 0.024, 0.12, 10),
+      new THREE.MeshStandardMaterial({ color: 0xb81f18, roughness: 0.45 }),
+    );
+    handle.rotation.z = Math.PI * 0.5;
+    handle.position.set(0.055, 0.27, -0.04);
+    this.breakerLever.add(handle);
+    this.breakerLever.rotation.x = 2.35;
+    bpGroup.add(this.breakerLever);
+
+    this.breakerLight = new THREE.PointLight(0xff2c1a, 1.9, 4.8, 1.8);
+    this.breakerLight.position.set(0, 0.22, -0.36);
+    bpGroup.add(this.breakerLight);
+
+    // Momentary electric spark flash light when a fuse slots in!
+    this.breakerSparkLight = new THREE.PointLight(0x88e8ff, 0, 5.0, 2.0);
+    this.breakerSparkLight.position.set(0, 0.04, -0.26);
+    bpGroup.add(this.breakerSparkLight);
+    this.group.add(bpGroup);
+
+    // -------------------------------------------------------------
+    // 3. 5 COLLECTIBLE GLOWING CERAMIC FUSE CARTRIDGES
+    // -------------------------------------------------------------
+    const fuseGlassMat = new THREE.MeshStandardMaterial({
+      color: 0xffd680,
+      emissive: new THREE.Color(0xff9820),
+      emissiveIntensity: 3.4,
+      roughness: 0.18,
+    });
+    for (const f of layout.fuses) {
+      const fRoot = new THREE.Group();
+      fRoot.position.set(f.x, f.y + 0.09, f.z);
+
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.19, 14), fuseGlassMat);
+      core.rotation.z = Math.PI * 0.35;
+      fRoot.add(core);
+      for (const endY of [-0.105, 0.105]) {
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.040, 0.040, 0.036, 14), matBrass);
+        cap.position.set(-Math.sin(Math.PI * 0.35) * endY, Math.cos(Math.PI * 0.35) * endY, 0);
+        cap.rotation.z = Math.PI * 0.35;
+        fRoot.add(cap);
+      }
+
+      const pt = new THREE.PointLight(0xffa430, 2.8, 5.8, 1.8);
+      pt.position.set(0, 0.18, 0);
+      fRoot.add(pt);
+
+      this.group.add(fRoot);
+      this.fuseMeshes.set(f.id, { root: fRoot, light: pt });
+    }
+
+    // -------------------------------------------------------------
+    // 4. 4 COLLECTIBLE WARRANTY CARDS
+    // -------------------------------------------------------------
+    for (const c of layout.warrantyCards) {
+      const cardMat = new THREE.MeshStandardMaterial({
+        map: createWarrantyCardTexture(c.item),
+        roughness: 0.65,
+        emissive: new THREE.Color(0x3a2e1c),
+        emissiveIntensity: 0.55,
+      });
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.006, 0.14), cardMat);
+      mesh.position.set(c.x, c.y + 0.015, c.z);
+      mesh.rotation.y = 0.28;
+      this.group.add(mesh);
+      this.cardMeshes.set(c.id, mesh);
+    }
+
+    // -------------------------------------------------------------
+    // 5. RECEPTION DESK PHONE HOLD-MUSIC RING & FLOATING MUSICAL NOTES
+    // -------------------------------------------------------------
+    const ph = layout.deskPhone;
+    const phoneRingMat = new THREE.MeshBasicMaterial({
+      color: 0x5effa2,
+      transparent: true,
+      opacity: 0.75,
+      side: THREE.DoubleSide,
+    });
+    this.phoneRingMesh = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.19, 24), phoneRingMat);
+    this.phoneRingMesh.rotation.x = -Math.PI * 0.5;
+    this.phoneRingMesh.position.set(ph.x, ph.y + 0.18, ph.z);
+    this.phoneRingMesh.visible = false;
+    this.group.add(this.phoneRingMesh);
+
+    this.phoneLight = new THREE.PointLight(0x4aff94, 0.0, 4.5, 1.8);
+    this.phoneLight.position.set(ph.x, ph.y + 0.35, ph.z);
+    this.group.add(this.phoneLight);
+
+    const noteTex1 = createMusicNoteTexture('♪');
+    const noteTex2 = createMusicNoteTexture('♫');
+    for (let i = 0; i < 6; i++) {
+      const sp = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: i % 2 === 0 ? noteTex1 : noteTex2,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }),
+      );
+      sp.scale.set(0.22, 0.22, 1);
+      sp.visible = false;
+      this.group.add(sp);
+      this.musicNotes.push({
+        sprite: sp,
+        phase: (i / 6) * Math.PI * 2,
+        baseX: ph.x + (Math.random() - 0.5) * 0.35,
+        baseY: ph.y + 0.22,
+        baseZ: ph.z + (Math.random() - 0.5) * 0.35,
+      });
+    }
+
+    // -------------------------------------------------------------
+    // 6. 3D INSTANCED CONFETTI SYSTEM
+    // -------------------------------------------------------------
+    const confGeo = new THREE.PlaneGeometry(0.054, 0.032);
+    const confMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.28,
+      metalness: 0.25,
+      side: THREE.DoubleSide,
+      emissive: new THREE.Color(0x141414),
+      emissiveIntensity: 0.22,
+    });
+    this.confettiMesh = new THREE.InstancedMesh(confGeo, confMat, this.confettiMax);
+    this.confettiMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.confettiMesh.frustumCulled = false;
+
+    const palette = [0xff3b9a, 0xffe433, 0x3be6ff, 0x5cff68, 0xff7038, 0xba5eff];
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < this.confettiMax; i++) {
+      tmpCol.setHex(palette[i % palette.length]);
+      this.confettiMesh.setColorAt(i, tmpCol);
+      this.dummy.scale.set(0, 0, 0);
+      this.dummy.updateMatrix();
+      this.confettiMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+    this.confettiMesh.instanceMatrix.needsUpdate = true;
+    if (this.confettiMesh.instanceColor) this.confettiMesh.instanceColor.needsUpdate = true;
+    this.group.add(this.confettiMesh);
+
+    // -------------------------------------------------------------
+    // 7. DUD GRENADE BLAST SHOCKWAVE SPHERE
+    // -------------------------------------------------------------
+    this.blastMat = new THREE.MeshBasicMaterial({
+      color: 0xfff5d4,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.blastSphere = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), this.blastMat);
+    this.blastSphere.visible = false;
+    this.group.add(this.blastSphere);
+
+    // -------------------------------------------------------------
+    // 8. FLOATING MOONLIGHT DUST MOTES (SOFT CIRCULAR BOKEH)
+    // -------------------------------------------------------------
+    const moteCount = 320;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * 22.0;
+      motePos[i * 3 + 1] = 0.25 + Math.random() * 3.2;
+      motePos[i * 3 + 2] = (Math.random() - 0.5) * 16.5;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+
+    const moteCanvas = document.createElement('canvas');
+    moteCanvas.width = 32;
+    moteCanvas.height = 32;
+    const mCtx = moteCanvas.getContext('2d')!;
+    const grad = mCtx.createRadialGradient(16, 16, 1, 16, 16, 15);
+    grad.addColorStop(0, 'rgba(220, 236, 255, 0.95)');
+    grad.addColorStop(0.45, 'rgba(180, 212, 255, 0.45)');
+    grad.addColorStop(1, 'rgba(140, 185, 255, 0.0)');
+    mCtx.fillStyle = grad;
+    mCtx.fillRect(0, 0, 32, 32);
+    const moteTex = new THREE.CanvasTexture(moteCanvas);
+
+    const moteMat = new THREE.PointsMaterial({
+      color: 0xd4e6ff,
+      map: moteTex,
+      size: 0.055,
+      transparent: true,
+      opacity: 0.30,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.dustPoints = new THREE.Points(moteGeo, moteMat);
+    this.group.add(this.dustPoints);
+  }
+
+  private buildHeroCentralWall(matMahogany: THREE.MeshStandardMaterial, matBrass: THREE.MeshStandardMaterial): void {
+    const wallGroup = new THREE.Group();
+    // South face of wall_study_c is at Z = -3.8 + 0.18 = -3.62 -> dress proudly at Z = -3.595!
+    wallGroup.position.set(0, 0, -3.595);
+
+    const damaskPbr = createLibraryDamaskPbr();
+    const matDamask = new THREE.MeshStandardMaterial({
+      map: damaskPbr.map,
+      bumpMap: damaskPbr.bumpMap,
+      bumpScale: 0.008,
+      roughness: 0.82,
+      metalness: 0.08,
+    });
+
+    // Rich dark olive-slate damask heritage wall panel behind the portrait
+    const upperWall = new THREE.Mesh(new THREE.BoxGeometry(4.56, 2.55, 0.03), matDamask);
+    upperWall.position.set(0, 2.38, 0);
+    upperWall.receiveShadow = true;
+    wallGroup.add(upperWall);
+
+    // Carved mahogany lower wainscoting + 3 recessed decorative wood coffers + chair rail & crown!
+    const wainBase = new THREE.Mesh(new THREE.BoxGeometry(4.62, 1.12, 0.055), matMahogany);
+    wainBase.position.set(0, 0.56, 0.01);
+    wainBase.receiveShadow = true;
+    wallGroup.add(wainBase);
+
+    for (const px of [-1.42, 0, 1.42]) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.72, 0.035), matMahogany);
+      panel.position.set(px, 0.58, 0.038);
+      wallGroup.add(panel);
+    }
+
+    const chairRail = new THREE.Mesh(new THREE.BoxGeometry(4.68, 0.09, 0.11), matMahogany);
+    chairRail.position.set(0, 1.14, 0.04);
+    wallGroup.add(chairRail);
+
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(4.68, 0.16, 0.14), matMahogany);
+    crown.position.set(0, 3.64, 0.05);
+    wallGroup.add(crown);
+
+    // Fluted vertical mahogany architectural pilasters framing left & right edges
+    for (const sx of [-2.18, 2.18]) {
+      const pil = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.68, 0.12), matMahogany);
+      pil.position.set(sx, 1.84, 0.045);
+      wallGroup.add(pil);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.12, 0.16), matBrass);
+      cap.position.set(sx, 3.52, 0.06);
+      wallGroup.add(cap);
+    }
+
+    // Grand Gilded Antique Archivist Oil Portrait!
+    const portraitTex = createArchivePortraitTexture();
+    const matPortrait = new THREE.MeshStandardMaterial({
+      map: portraitTex,
+      roughness: 0.45,
+      metalness: 0.06,
+    });
+    const frameOuter = new THREE.Mesh(new THREE.BoxGeometry(1.30, 1.58, 0.075), matBrass);
+    frameOuter.position.set(0, 2.26, 0.04);
+    wallGroup.add(frameOuter);
+
+    const frameInner = new THREE.Mesh(new THREE.BoxGeometry(1.14, 1.42, 0.085), matMahogany);
+    frameInner.position.set(0, 2.26, 0.042);
+    wallGroup.add(frameInner);
+
+    const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.06, 1.34), matPortrait);
+    canvasMesh.position.set(0, 2.26, 0.088);
+    wallGroup.add(canvasMesh);
+
+    // Engraved Brass Archive Dedication Plaque underneath Portrait!
+    const plaqueTex = createBrassPlaqueTexture('MUNICIPAL ARCHIVE', 'SILENCE IS MANDATORY');
+    const plaqueMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.22, 0.025),
+      new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.34, metalness: 0.85 }),
+    );
+    plaqueMesh.position.set(0, 1.33, 0.032);
+    wallGroup.add(plaqueMesh);
+
+    // Two Antique Brass Wall Sconces flanking the portrait with warm frosted amber globes!
+    const matGlobe = new THREE.MeshStandardMaterial({
+      color: 0xffe4aa,
+      emissive: new THREE.Color(0xff9a34),
+      emissiveIntensity: 3.4,
+      roughness: 0.22,
+    });
+    for (const sx of [-1.42, 1.42]) {
+      const backplate = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.025, 16), matBrass);
+      backplate.rotation.x = Math.PI * 0.5;
+      backplate.position.set(sx, 2.24, 0.025);
+      wallGroup.add(backplate);
+
+      const sconceArm = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 10), matBrass);
+      sconceArm.rotation.x = Math.PI * 0.5;
+      sconceArm.position.set(sx, 2.22, 0.10);
+      wallGroup.add(sconceArm);
+
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.022, 0.055, 14), matBrass);
+      cup.position.set(sx, 2.25, 0.165);
+      wallGroup.add(cup);
+
+      const globe = new THREE.Mesh(new THREE.SphereGeometry(0.072, 14, 10), matGlobe);
+      globe.scale.set(0.92, 1.28, 0.92);
+      globe.position.set(sx, 2.35, 0.165);
+      wallGroup.add(globe);
+
+      const sLight = new THREE.PointLight(0xff9b3c, 2.2, 5.2, 1.85);
+      sLight.position.set(sx, 2.38, 0.34);
+      wallGroup.add(sLight);
+      this.sconceLights.push(sLight);
+    }
+
+    this.group.add(wallGroup);
+  }
+
+  private buildBookstackEndcaps(
+    layout: LayoutData,
+    matMahogany: THREE.MeshStandardMaterial,
+    matBrass: THREE.MeshStandardMaterial,
+  ): void {
+    const shelves = layout.obstacles.filter((o) => o.kind === 'shelf');
+    const labels: Record<string, [string, string]> = {
+      shelf_nw: ['WEST STACKS A–C', 'RESTRICTED FOLIOS'],
+      shelf_mw_outer: ['STACKS D–F', 'MUNICIPAL DEEDS'],
+      shelf_mw_inner: ['STACKS G–I', 'TAX LEDGERS 1894'],
+      shelf_ne: ['EAST STACKS J–L', 'CORONER ARCHIVES'],
+      shelf_me_inner: ['STACKS M–O', 'PUBLIC RECORDS'],
+      shelf_me_outer: ['STACKS P–Z', 'UNCLAIMED CLAIMS'],
+    };
+
+    for (const s of shelves) {
+      const [l1, l2] = labels[s.id] || ['ARCHIVE STACKS', 'DO NOT DISTURB'];
+      const plaqueTex = createBrassPlaqueTexture(l1, l2);
+      const plaqueMat = new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.32, metalness: 0.86 });
+
+      // Dress BOTH exposed North & South narrow end panels of each tall double bookcase!
+      for (const sideZ of [-1, 1]) {
+        const capGroup = new THREE.Group();
+        capGroup.position.set(s.x, 0, s.z + sideZ * (s.sz * 0.5 + 0.015));
+        if (sideZ < 0) capGroup.rotation.y = Math.PI;
+
+        // Rich dark mahogany framed endcap board hiding the light-wood back-to-back seam!
+        const board = new THREE.Mesh(new THREE.BoxGeometry(s.sx + 0.04, s.h, 0.032), matMahogany);
+        board.position.set(0, s.h * 0.5, 0);
+        board.castShadow = true;
+        board.receiveShadow = true;
+        capGroup.add(board);
+
+        // Recessed upper & lower decorative trim stiles + crown cornice
+        const topCrown = new THREE.Mesh(new THREE.BoxGeometry(s.sx + 0.10, 0.11, 0.08), matMahogany);
+        topCrown.position.set(0, s.h - 0.04, 0.02);
+        capGroup.add(topCrown);
+
+        const baseKick = new THREE.Mesh(new THREE.BoxGeometry(s.sx + 0.08, 0.14, 0.06), matMahogany);
+        baseKick.position.set(0, 0.07, 0.015);
+        capGroup.add(baseKick);
+
+        for (const sx of [-s.sx * 0.46, s.sx * 0.46]) {
+          const stile = new THREE.Mesh(new THREE.BoxGeometry(0.06, s.h - 0.16, 0.045), matMahogany);
+          stile.position.set(sx, s.h * 0.5, 0.01);
+          capGroup.add(stile);
+        }
+
+        // Gleaming Brass Dewey Archive Section Index Plaque!
+        const plaqueBack = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.20, 0.020), matBrass);
+        plaqueBack.position.set(0, 1.72, 0.022);
+        capGroup.add(plaqueBack);
+        const plaqueFace = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.15), plaqueMat);
+        plaqueFace.position.set(0, 1.72, 0.034);
+        capGroup.add(plaqueFace);
+
+        this.group.add(capGroup);
+      }
+    }
+  }
+
+  triggerBreakerSpark(slotIndex: number): void {
+    this.sparkFlashTimer = 0.28;
+    const sx = this.breakerPos.x - 0.245 + Math.max(0, Math.min(4, slotIndex)) * 0.122;
+    const sy = this.breakerPos.y;
+    const sz = this.breakerPos.z;
+    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xb8f4ff });
+    const sparkGeo = new THREE.BoxGeometry(0.018, 0.018, 0.018);
+
+    for (let i = 0; i < 14; i++) {
+      const m = new THREE.Mesh(sparkGeo, sparkMat);
+      m.position.set(sx, sy, sz);
+      this.group.add(m);
+      this.sparks.push({
+        mesh: m,
+        vx: (Math.random() - 0.5) * 2.4,
+        vy: 0.5 + Math.random() * 2.2,
+        vz: -(0.6 + Math.random() * 2.0),
+        age: 0,
+        maxAge: 0.22 + Math.random() * 0.22,
+      });
+    }
+  }
+
+  spawnConfettiBurst(origin: THREE.Vector3, forward: THREE.Vector3, count = 160): void {
+    const right = new THREE.Vector3(-forward.z, 0, forward.x).normalize();
+    const up = new THREE.Vector3(0, 1, 0);
+
+    for (let i = 0; i < count; i++) {
+      const spreadR = (Math.random() - 0.5) * 4.2;
+      const spreadU = (Math.random() - 0.35) * 2.8;
+      const spd = 2.4 + Math.random() * 5.2;
+      const vel = forward
+        .clone()
+        .multiplyScalar(spd)
+        .addScaledVector(right, spreadR)
+        .addScaledVector(up, spreadU + 1.0);
+
+      const p: ConfettiParticle = {
+        x: origin.x + (Math.random() - 0.5) * 0.14,
+        y: origin.y + (Math.random() - 0.5) * 0.14,
+        z: origin.z + (Math.random() - 0.5) * 0.14,
+        vx: vel.x,
+        vy: vel.y,
+        vz: vel.z,
+        rx: Math.random() * Math.PI * 2,
+        ry: Math.random() * Math.PI * 2,
+        rz: Math.random() * Math.PI * 2,
+        avx: (Math.random() - 0.5) * 14,
+        avy: (Math.random() - 0.5) * 14,
+        avz: (Math.random() - 0.5) * 14,
+        settled: false,
+        life: 0,
+        maxLife: 22.0 + Math.random() * 8.0,
+      };
+
+      if (this.confettiParticles.length >= this.confettiMax) {
+        this.confettiParticles.shift();
+      }
+      this.confettiParticles.push(p);
+    }
+  }
+
+  spawnSoundRing(x: number, z: number, colorHex: number, maxRadius = 3.2): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(this.ringGeo, mat);
+    mesh.position.set(x, 0.04, z);
+    mesh.scale.setScalar(0.15);
+    this.group.add(mesh);
+    this.soundRings.push({ mesh, mat, age: 0, maxAge: 0.85, maxRadius });
+  }
+
+  triggerBlast(x: number, y: number, z: number): void {
+    this.blastSphere.position.set(x, y + 0.35, z);
+    this.blastSphere.visible = true;
+    this.blastTimer = 0.55;
+  }
+
+  private createProjectileMesh(kind: 'rubber_chicken' | 'dud_grenade'): THREE.Group {
+    const g = new THREE.Group();
+    if (kind === 'rubber_chicken') {
+      const matY = new THREE.MeshStandardMaterial({
+        color: 0xffd21e,
+        roughness: 0.34,
+        emissive: new THREE.Color(0x553b00),
+        emissiveIntensity: 0.45,
+      });
+      const matR = new THREE.MeshStandardMaterial({ color: 0xd92626, roughness: 0.45 });
+      const matB = new THREE.MeshStandardMaterial({ color: 0xff6b14, roughness: 0.42 });
+
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), matY);
+      body.scale.set(0.85, 1.25, 0.9);
+      g.add(body);
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.045, 0.22, 10), matY);
+      neck.position.set(0, 0.14, 0);
+      g.add(neck);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), matY);
+      head.position.set(0, 0.26, 0);
+      g.add(head);
+      const comb = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.05, 0.07), matR);
+      comb.position.set(0, 0.31, 0);
+      g.add(comb);
+      const beak = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.08, 8), matB);
+      beak.rotation.x = Math.PI * 0.5;
+      beak.position.set(0, 0.25, 0.075);
+      g.add(beak);
+    } else {
+      const matO = new THREE.MeshStandardMaterial({ color: 0x455234, roughness: 0.58, metalness: 0.28 });
+      const matY = new THREE.MeshStandardMaterial({ color: 0xdfb21e, roughness: 0.48 });
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), matO);
+      body.scale.set(0.9, 1.2, 0.9);
+      g.add(body);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.028, 12), matY);
+      g.add(band);
+      const led = new THREE.Mesh(
+        new THREE.SphereGeometry(0.022, 8, 6),
+        new THREE.MeshBasicMaterial({ color: 0xff2818 }),
+      );
+      led.name = 'DudLed';
+      led.position.set(0, 0.10, 0);
+      led.visible = false;
+      g.add(led);
+    }
+    return g;
+  }
+
+  update(sim: WarrantyVoidSim, exitSignMat: THREE.MeshBasicMaterial | null, time: number, dt: number): void {
+    // 0. Subtle warm candle-like flicker on Hero Central Wall antique brass sconces
+    for (let i = 0; i < this.sconceLights.length; i++) {
+      this.sconceLights[i].intensity = 2.0 + Math.sin(time * 7.2 + i * 2.1) * 0.22 + Math.sin(time * 19.0 + i) * 0.08;
+    }
+
+    // 1. Exit Shutter lift animation + Red -> Emerald Green EXIT sign
+    const shH = sim.layout.exitShutter.height;
+    this.shutterDoor.position.y = this.shutterBaseY + sim.shutterProgress * (shH - 0.12);
+    if (exitSignMat) {
+      if (sim.shutterOpen) {
+        exitSignMat.color.setRGB(0.28, 3.2, 0.72);
+      } else {
+        exitSignMat.color.setRGB(3.2, 0.35, 0.20);
+      }
+    }
+
+    // 2. Breaker Panel 5 LEDs, installed fuse cartridges, master lever & spark bursts!
+    const installed = sim.stats.fusesInstalled;
+    for (let i = 0; i < 5; i++) {
+      const lit = i < installed;
+      const mat = this.breakerLeds[i];
+      if (lit) {
+        mat.color.setHex(0x2eff78);
+        mat.emissive.setHex(0x1ee666);
+      } else {
+        mat.color.setHex(0xff2620);
+        mat.emissive.setHex(0xff1e18);
+      }
+      this.breakerFuses[i].visible = lit;
+    }
+    const targetLeverX = sim.shutterOpen ? 0.35 : 2.35;
+    this.breakerLever.rotation.x += (targetLeverX - this.breakerLever.rotation.x) * Math.min(1, dt * 8.0);
+    this.breakerLight.color.setHex(sim.shutterOpen ? 0x2eff78 : 0xff2c1a);
+
+    if (this.sparkFlashTimer > 0) {
+      this.sparkFlashTimer = Math.max(0, this.sparkFlashTimer - dt);
+      this.breakerSparkLight.intensity = (this.sparkFlashTimer / 0.28) * 14.0;
+    } else {
+      this.breakerSparkLight.intensity = 0;
+    }
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const sp = this.sparks[i];
+      sp.age += dt;
+      if (sp.age >= sp.maxAge) {
+        this.group.remove(sp.mesh);
+        this.sparks.splice(i, 1);
+      } else {
+        sp.vy -= 9.8 * dt;
+        sp.mesh.position.x += sp.vx * dt;
+        sp.mesh.position.y += sp.vy * dt;
+        sp.mesh.position.z += sp.vz * dt;
+        sp.mesh.scale.setScalar(1 - sp.age / sp.maxAge);
+      }
+    }
+
+    // 3. Fuses floating bob & warm electric flicker
+    for (const f of sim.fuses) {
+      const entry = this.fuseMeshes.get(f.id);
+      if (!entry) continue;
+      entry.root.visible = !f.collected;
+      if (!f.collected) {
+        entry.root.position.y = f.y + 0.11 + Math.sin(time * 3.1 + f.x) * 0.025;
+        entry.root.rotation.y = time * 1.4 + f.z;
+        entry.light.intensity = 2.6 + Math.sin(time * 15.0 + f.x * 3.0) * 0.45;
+      }
+    }
+
+    // 4. Warranty Cards visibility
+    for (const c of sim.warrantyCards) {
+      const m = this.cardMeshes.get(c.id);
+      if (m) m.visible = !c.collected;
+    }
+
+    // 5. Desk Phone Hold Music pulse + rising floating animated musical note sprites!
+    const phoneOn = sim.phoneActiveTimer > 0;
+    this.phoneRingMesh.visible = phoneOn;
+    if (phoneOn) {
+      const p = (time * 1.8) % 1.0;
+      this.phoneRingMesh.scale.setScalar(0.8 + p * 2.4);
+      (this.phoneRingMesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.8;
+      this.phoneLight.intensity = 1.6 + Math.sin(time * 9.0) * 0.6;
+
+      for (const n of this.musicNotes) {
+        n.sprite.visible = true;
+        const cycle = (time * 0.55 + n.phase / (Math.PI * 2)) % 1.0;
+        n.sprite.position.set(
+          n.baseX + Math.sin(time * 2.8 + n.phase) * 0.16,
+          n.baseY + cycle * 1.15,
+          n.baseZ + Math.cos(time * 2.4 + n.phase) * 0.16,
+        );
+        (n.sprite.material as THREE.SpriteMaterial).opacity = Math.sin(cycle * Math.PI) * 0.92;
+      }
+    } else {
+      this.phoneLight.intensity = 0;
+      for (const n of this.musicNotes) n.sprite.visible = false;
+    }
+
+    // 6. Sync Thrown Rubber Chicken & Dud Grenade Projectiles
+    const activeIds = new Set<number>();
+    for (const pr of sim.projectiles) {
+      if (pr.pickedUp || pr.detonated) continue;
+      activeIds.add(pr.id);
+      let mesh = this.projectileMeshes.get(pr.id);
+      if (!mesh) {
+        mesh = this.createProjectileMesh(pr.kind);
+        this.group.add(mesh);
+        this.projectileMeshes.set(pr.id, mesh);
+      }
+      mesh.position.set(pr.x, pr.y, pr.z);
+      mesh.rotation.set(pr.rx, pr.ry, pr.rz);
+      if (pr.kind === 'dud_grenade') {
+        const led = mesh.getObjectByName('DudLed');
+        if (led) {
+          led.visible = pr.fuseTimer <= 5.2 && Math.sin(time * 22.0) > 0;
+        }
+      }
+    }
+    for (const [id, mesh] of this.projectileMeshes.entries()) {
+      if (!activeIds.has(id)) {
+        this.group.remove(mesh);
+        this.projectileMeshes.delete(id);
+      }
+    }
+
+    // 7. Step 3D Instanced Confetti Fluttering onto Parquet Floor
+    for (let i = this.confettiParticles.length - 1; i >= 0; i--) {
+      const p = this.confettiParticles[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        this.confettiParticles.splice(i, 1);
+        continue;
+      }
+      if (!p.settled) {
+        p.vx *= Math.pow(0.18, dt);
+        p.vz *= Math.pow(0.18, dt);
+        p.vy = Math.max(-0.95, p.vy - 3.6 * dt);
+        p.x += (p.vx + Math.sin(time * 6.5 + i) * 0.25) * dt;
+        p.y += p.vy * dt;
+        p.z += (p.vz + Math.cos(time * 5.8 + i * 1.3) * 0.25) * dt;
+        p.rx += p.avx * dt;
+        p.ry += p.avy * dt;
+        p.rz += p.avz * dt;
+        if (p.y <= 0.018) {
+          p.y = 0.018 + (i % 7) * 0.0012;
+          p.rx = -Math.PI * 0.5;
+          p.rz = 0;
+          p.settled = true;
+        }
+      }
+    }
+    for (let i = 0; i < this.confettiMax; i++) {
+      if (i < this.confettiParticles.length) {
+        const p = this.confettiParticles[i];
+        this.dummy.position.set(p.x, p.y, p.z);
+        this.dummy.rotation.set(p.rx, p.ry, p.rz);
+        this.dummy.scale.set(1, 1, 1);
+      } else {
+        this.dummy.scale.set(0, 0, 0);
+      }
+      this.dummy.updateMatrix();
+      this.confettiMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+    this.confettiMesh.instanceMatrix.needsUpdate = true;
+
+    // 8. Expanding Blast Shockwave
+    if (this.blastTimer > 0) {
+      this.blastTimer = Math.max(0, this.blastTimer - dt);
+      const t = 1 - this.blastTimer / 0.55;
+      this.blastSphere.scale.setScalar(0.5 + t * 6.5);
+      this.blastMat.opacity = (1 - t) * 0.72;
+      if (this.blastTimer <= 0) this.blastSphere.visible = false;
+    }
+
+    // 9. Floor Acoustic Rings
+    for (let i = this.soundRings.length - 1; i >= 0; i--) {
+      const r = this.soundRings[i];
+      r.age += dt;
+      if (r.age >= r.maxAge) {
+        this.group.remove(r.mesh);
+        r.mat.dispose();
+        this.soundRings.splice(i, 1);
+      } else {
+        const t = r.age / r.maxAge;
+        r.mesh.scale.setScalar(0.15 + t * r.maxRadius);
+        r.mat.opacity = (1 - t) * 0.55;
+      }
+    }
+
+    // 10. Gentle Atmospheric Dust Mote Drift
+    this.dustPoints.position.y = Math.sin(time * 0.35) * 0.08;
+    this.dustPoints.rotation.y = time * 0.006;
+  }
+}

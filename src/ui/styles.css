@@ -1,0 +1,555 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body,
+#app {
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  background: #070a10;
+  font-family: 'Courier New', Courier, monospace;
+  color: #f0e6cc;
+}
+
+canvas.wv-canvas {
+  display: block;
+  width: 100vw;
+  height: 100dvh;
+}
+
+/* =========================================================
+   DIEGETIC IN-GAME CONTRACTOR HUD
+   ========================================================= */
+.wv-hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.wv-hud.hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* Top-left Manilla Dispatch Tag */
+.wv-ticket {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  background: rgba(235, 222, 190, 0.92);
+  color: #1f1913;
+  border: 2px solid #594630;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55), inset 0 0 0 2px rgba(255, 250, 232, 0.45);
+  padding: 10px 14px;
+  min-width: 245px;
+}
+
+.wv-ticket-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-bottom: 1px dashed #7a6246;
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+  color: #694c2c;
+}
+
+.wv-fuse-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wv-fuse-label {
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+}
+
+.wv-fuse-pips {
+  display: flex;
+  gap: 5px;
+}
+
+.wv-pip {
+  width: 16px;
+  height: 10px;
+  border: 1.5px solid #453524;
+  background: rgba(52, 40, 28, 0.16);
+}
+
+.wv-pip.installed {
+  background: #23964f;
+  border-color: #11522a;
+  box-shadow: 0 0 6px rgba(38, 198, 98, 0.6);
+}
+
+.wv-pip.held {
+  background: #e89b1e;
+  border-color: #7d4c05;
+  box-shadow: 0 0 6px rgba(242, 174, 48, 0.7);
+}
+
+.wv-score-line {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #36291d;
+}
+
+.wv-objective-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #8f1d1d;
+  font-weight: 700;
+}
+
+/* Top-right quiet utility strip */
+.wv-util-strip {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  gap: 8px;
+}
+
+.wv-pill {
+  background: rgba(16, 18, 22, 0.72);
+  border: 1px solid rgba(235, 222, 190, 0.35);
+  color: #e9dec2;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 5px 9px;
+}
+
+/* Center crosshair + diegetic interact prompt + subtitles */
+.wv-crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: rgba(255, 245, 218, 0.78);
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.9);
+}
+
+.wv-interact {
+  position: absolute;
+  top: calc(50% + 26px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(18, 15, 12, 0.86);
+  border: 1.5px solid #e3c278;
+  color: #fff2cf;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65);
+}
+
+.wv-interact.hidden {
+  display: none;
+}
+
+.wv-caption {
+  position: absolute;
+  bottom: 122px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(14, 12, 10, 0.84);
+  border-left: 3px solid #e6a818;
+  color: #faf0d4;
+  padding: 7px 16px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  max-width: 72vw;
+  text-align: center;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.65);
+  transition: opacity 0.2s ease;
+}
+
+.wv-caption.hidden {
+  opacity: 0;
+}
+
+.wv-bonus-toast {
+  position: absolute;
+  top: 18%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(235, 222, 190, 0.95);
+  color: #8f1d1d;
+  border: 2px solid #8f1d1d;
+  padding: 5px 14px;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+  transition: opacity 0.25s ease;
+}
+
+.wv-bonus-toast.hidden {
+  opacity: 0;
+}
+
+/* Bottom-left analog Contractor Battery & Composure Gauge */
+.wv-gauges {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  background: rgba(20, 18, 16, 0.84);
+  border: 1.5px solid #8b7042;
+  padding: 10px 12px;
+  min-width: 230px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
+}
+
+.wv-gauge-row {
+  margin-bottom: 7px;
+}
+
+.wv-gauge-row:last-child {
+  margin-bottom: 0;
+}
+
+.wv-gauge-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  margin-bottom: 3px;
+  color: #dfd0ad;
+}
+
+.wv-bar-track {
+  width: 100%;
+  height: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 240, 200, 0.28);
+  overflow: hidden;
+}
+
+.wv-bar-fill {
+  height: 100%;
+  transition: width 0.08s linear;
+}
+
+.wv-bar-fill.battery {
+  background: linear-gradient(90deg, #d68514, #f5c938);
+}
+
+.wv-bar-fill.battery.critical {
+  background: #d92626;
+}
+
+.wv-bar-fill.composure {
+  background: linear-gradient(90deg, #5294c9, #a4e3ff);
+}
+
+.wv-smack-alert {
+  margin-top: 6px;
+  color: #ff594d;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  animation: wv-blink 0.55s infinite alternate;
+}
+
+.wv-smack-alert.hidden {
+  display: none;
+}
+
+@keyframes wv-blink {
+  from { opacity: 0.45; }
+  to { opacity: 1.0; }
+}
+
+/* Bottom-right Equipped Item & Warranty Tag */
+.wv-weapon-card {
+  position: absolute;
+  bottom: 16px;
+  right: 16px;
+  background: rgba(235, 222, 190, 0.92);
+  color: #1f1913;
+  border: 2px solid #594630;
+  padding: 9px 13px;
+  width: 285px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+}
+
+.wv-slots {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.wv-slot {
+  flex: 1;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 3px 2px;
+  border: 1px solid #7d6649;
+  background: rgba(66, 51, 34, 0.08);
+  color: #54422e;
+}
+
+.wv-slot.active {
+  background: #211b15;
+  color: #f6e7be;
+  border-color: #211b15;
+}
+
+.wv-weapon-name {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  display: flex;
+  justify-content: space-between;
+}
+
+.wv-weapon-tag {
+  margin-top: 3px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: #6b221a;
+  font-style: italic;
+}
+
+/* =========================================================
+   FULLSCREEN OVERLAYS: TITLE, PAUSE, DEATH, INCIDENT REPORT
+   ========================================================= */
+.wv-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 45%, rgba(6, 10, 18, 0.18), rgba(4, 6, 12, 0.62));
+}
+
+.wv-overlay.title-layout {
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 32px 36px;
+  background: linear-gradient(95deg, rgba(5, 8, 14, 0.72) 0%, rgba(5, 8, 14, 0.28) 52%, rgba(5, 8, 14, 0.10) 100%);
+}
+
+.wv-overlay.hidden {
+  display: none;
+}
+
+.wv-folder {
+  background: linear-gradient(180deg, #efe4c6 0%, #e1d0a8 100%);
+  color: #1e1812;
+  border: 3px solid #4c3b28;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78), inset 0 0 0 3px rgba(255, 250, 232, 0.45);
+  max-width: 610px;
+  width: 100%;
+  padding: 24px 28px;
+  position: relative;
+}
+
+.wv-folder.death {
+  background: linear-gradient(180deg, #1b1213 0%, #110a0b 100%);
+  color: #f2e5cf;
+  border-color: #8f1d1d;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.9), inset 0 0 0 2px rgba(196, 36, 36, 0.35);
+}
+
+.wv-stamp {
+  display: inline-block;
+  border: 2.5px solid #a81e1e;
+  color: #a81e1e;
+  padding: 2px 10px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  transform: rotate(-2deg);
+  margin-bottom: 8px;
+}
+
+.wv-stamp.green {
+  border-color: #166e39;
+  color: #166e39;
+}
+
+.wv-title {
+  font-size: 40px;
+  line-height: 1.0;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+.wv-subtitle {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #4a3a29;
+  margin-bottom: 16px;
+}
+
+.wv-folder.death .wv-subtitle {
+  color: #cbbba2;
+}
+
+.wv-shift-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.wv-shift-btn {
+  text-align: left;
+  font-family: inherit;
+  background: rgba(58, 44, 28, 0.09);
+  border: 2px solid #7d6649;
+  color: #261d15;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.wv-shift-btn:hover {
+  background: rgba(58, 44, 28, 0.16);
+}
+
+.wv-shift-btn.selected {
+  background: #221b14;
+  color: #f7e9c4;
+  border-color: #221b14;
+}
+
+.wv-shift-name {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  margin-bottom: 3px;
+}
+
+.wv-shift-desc {
+  font-size: 11px;
+  line-height: 1.35;
+  opacity: 0.88;
+}
+
+.wv-controls-box {
+  background: rgba(48, 36, 22, 0.08);
+  border: 1px dashed #7a6246;
+  padding: 9px 12px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  margin-bottom: 16px;
+  color: #36291d;
+}
+
+.wv-btn-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.wv-primary-btn {
+  font-family: inherit;
+  flex: 1;
+  background: #9e1b1b;
+  color: #fff5df;
+  border: 2px solid #4c0a0a;
+  padding: 12px 18px;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 4px 0 #4c0a0a;
+}
+
+.wv-primary-btn:hover:not(:disabled) {
+  background: #b82323;
+}
+
+.wv-primary-btn:disabled {
+  background: #6c6358;
+  border-color: #3d3832;
+  box-shadow: none;
+  cursor: wait;
+}
+
+.wv-secondary-btn {
+  font-family: inherit;
+  background: transparent;
+  color: inherit;
+  border: 2px solid currentColor;
+  padding: 11px 14px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.wv-cause-banner {
+  background: rgba(168, 28, 28, 0.24);
+  border-left: 4px solid #e0322b;
+  padding: 12px 14px;
+  margin: 14px 0;
+  font-size: 17px;
+  font-weight: 900;
+  color: #ffdfd6;
+}
+
+.wv-report-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0 16px;
+  font-size: 13px;
+}
+
+.wv-report-table td {
+  padding: 5px 2px;
+  border-bottom: 1px dashed rgba(94, 73, 49, 0.45);
+}
+
+.wv-folder.death .wv-report-table td {
+  border-bottom-color: rgba(255, 225, 210, 0.22);
+}
+
+.wv-report-table td:last-child {
+  text-align: right;
+  font-weight: 900;
+}
+
+.wv-total-row td {
+  border-top: 2px solid currentColor;
+  border-bottom: none;
+  padding-top: 8px;
+  font-size: 16px;
+}

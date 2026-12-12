@@ -1,0 +1,17 @@
+{
+  "title": "Warranty Void",
+  "summary": "Cycles-baked first-person comedy-horror stealth where every monster-removal weapon is hilariously defective.",
+  "description": "Night shift at the Grand Municipal Archive. Install 5 glowing ceramic fuses into the South Exit Shutter Breaker Panel and escape while evading The Librarian (sound-hunting shushing phantom) or Gary 'The Walker' (moves only while unobserved or when you blink). Every contractor weapon you carry is defective — use their failures on purpose: pop a 'BANG!' Flag Pistol to lure, blast a Confetti Shotgun to mesmerize, hurl a bouncing Tactical Rubber Chicken down hallways, dial the Reception Desk Support Hotline for hypnotic elevator hold music, or risk a 35–48s delayed Surplus Dud Grenade. Powered by Blender 4.4 Cycles baked GI lightmaps in WebGL2 Three.js and 100% procedural WebAudio.",
+  "engine": "three-js",
+  "genre": "action",
+  "license": "mit",
+  "developer": "Margin Systems",
+  "developer_url": "https://github.com/marginsystems",
+  "source_url": "https://github.com/marginsystems/warranty-void",
+  "license_url": "https://github.com/marginsystems/warranty-void/blob/main/LICENSE",
+  "contact_email": "contact@mergestorm.ai",
+  "cover": "cover.jpg",
+  "controls": "WASD Move, Mouse Look, Shift Sprint, C/Ctrl Crouch, 1-4 Weapons, Click Use, F Smack Flashlight, E Interact, P Pause, R Restart, M Mute",
+  "rights_confirmed": true,
+  "policy_confirmed": true
+}

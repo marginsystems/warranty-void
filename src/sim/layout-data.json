@@ -1,0 +1,123 @@
+{
+  "room": {
+    "width": 24.0,
+    "depth": 18.0,
+    "height": 3.8
+  },
+  "playerSpawn": {
+    "x": 0.0,
+    "z": 6.8,
+    "yaw": 0.0
+  },
+  "monsterSpawns": {
+    "librarian": { "x": 0.0, "z": -7.8 },
+    "gary": { "x": -7.8, "z": -7.4 }
+  },
+  "exitShutter": {
+    "x": 0.0,
+    "z": 8.85,
+    "width": 3.2,
+    "height": 2.75
+  },
+  "breakerPanel": {
+    "x": -2.35,
+    "y": 1.35,
+    "z": 8.78,
+    "interactPos": { "x": -2.35, "z": 7.9 }
+  },
+  "deskPhone": {
+    "x": 3.85,
+    "y": 0.80,
+    "z": 6.10,
+    "interactPos": { "x": 3.85, "z": 7.15 }
+  },
+  "walls": [
+    { "id": "wall_foyer_l", "x": -4.4, "z": 3.6, "sx": 4.4, "sz": 0.36, "h": 3.8 },
+    { "id": "wall_foyer_r", "x": 4.4, "z": 3.6, "sx": 4.4, "sz": 0.36, "h": 3.8 },
+    { "id": "wall_study_c", "x": 0.0, "z": -3.8, "sx": 4.6, "sz": 0.36, "h": 3.8 },
+    { "id": "wall_study_w", "x": -5.0, "z": -5.0, "sx": 0.36, "sz": 2.76, "h": 3.8 },
+    { "id": "wall_study_e", "x": 5.0, "z": -5.0, "sx": 0.36, "sz": 2.76, "h": 3.8 }
+  ],
+  "obstacles": [
+    { "id": "shelf_nw", "kind": "shelf", "x": -8.5, "z": -5.2, "sx": 0.96, "sz": 2.80, "h": 2.35, "rotY": 90 },
+    { "id": "shelf_mw_outer", "kind": "shelf", "x": -9.5, "z": 0.4, "sx": 0.96, "sz": 2.90, "h": 2.35, "rotY": 90 },
+    { "id": "shelf_mw_inner", "kind": "shelf", "x": -6.5, "z": 0.4, "sx": 0.96, "sz": 2.90, "h": 2.35, "rotY": 90 },
+    { "id": "shelf_ne", "kind": "shelf", "x": 8.5, "z": -5.2, "sx": 0.96, "sz": 2.80, "h": 2.35, "rotY": 90 },
+    { "id": "shelf_me_inner", "kind": "shelf", "x": 6.5, "z": 0.4, "sx": 0.96, "sz": 2.90, "h": 2.35, "rotY": 90 },
+    { "id": "shelf_me_outer", "kind": "shelf", "x": 9.5, "z": 0.4, "sx": 0.96, "sz": 2.90, "h": 2.35, "rotY": 90 },
+    { "id": "table_reading_w", "kind": "table", "x": -2.5, "z": -0.3, "sx": 1.25, "sz": 2.35, "h": 0.78, "rotY": 90 },
+    { "id": "table_reading_e", "kind": "table", "x": 2.5, "z": -0.3, "sx": 1.25, "sz": 2.35, "h": 0.78, "rotY": 90 },
+    { "id": "desk_director", "kind": "desk", "x": 0.0, "z": -6.5, "sx": 2.15, "sz": 1.05, "h": 0.78, "rotY": 0 },
+    { "id": "console_study_n", "kind": "console", "x": 0.0, "z": -8.58, "sx": 1.65, "sz": 0.56, "h": 0.85, "rotY": 0 },
+    { "id": "desk_reception", "kind": "desk", "x": 4.4, "z": 6.2, "sx": 2.15, "sz": 0.98, "h": 0.78, "rotY": 0 },
+    { "id": "console_foyer_w", "kind": "console", "x": -5.2, "z": 6.0, "sx": 1.50, "sz": 0.62, "h": 0.84, "rotY": 0 },
+    { "id": "console_west_aisle", "kind": "console", "x": -11.42, "z": -2.4, "sx": 0.64, "sz": 1.45, "h": 0.84, "rotY": 90 },
+    { "id": "console_east_aisle", "kind": "console", "x": 11.42, "z": -2.4, "sx": 0.64, "sz": 1.45, "h": 0.84, "rotY": 90 }
+  ],
+  "lamps": [
+    { "id": "lamp_reading_w", "x": -2.5, "y": 1.28, "z": -0.85, "tableY": 0.78, "color": [1.0, 0.72, 0.36], "energy": 55 },
+    { "id": "lamp_reading_e", "x": 2.5, "y": 1.28, "z": 0.25, "tableY": 0.78, "color": [1.0, 0.74, 0.38], "energy": 55 },
+    { "id": "lamp_director", "x": 0.65, "y": 1.28, "z": -6.65, "tableY": 0.78, "color": [1.0, 0.70, 0.34], "energy": 65 },
+    { "id": "lamp_reception", "x": 5.05, "y": 1.28, "z": 6.05, "tableY": 0.78, "color": [1.0, 0.74, 0.38], "energy": 58 },
+    { "id": "lamp_foyer_w", "x": -5.55, "y": 1.32, "z": 5.95, "tableY": 0.84, "color": [1.0, 0.72, 0.36], "energy": 42 }
+  ],
+  "fuses": [
+    { "id": "fuse_1", "label": "Foyer West Console", "x": -5.0, "y": 0.88, "z": 6.0 },
+    { "id": "fuse_2", "label": "East Reading Table", "x": 2.5, "y": 0.82, "z": -0.55 },
+    { "id": "fuse_3", "label": "West Stacks Alcove", "x": -11.25, "y": 0.88, "z": -2.4 },
+    { "id": "fuse_4", "label": "East Stacks Alcove", "x": 11.25, "y": 0.88, "z": -2.4 },
+    { "id": "fuse_5", "label": "Director's Study Desk", "x": -0.25, "y": 0.82, "z": -6.45 }
+  ],
+  "warrantyCards": [
+    {
+      "id": "card_pistol",
+      "item": "Flag Pistol Mk-IV",
+      "text": "MODEL 01 FLAG PISTOL — Warranty void if aimed at ghosts, employees, or Tuesdays.",
+      "x": 4.75,
+      "y": 0.80,
+      "z": 6.35
+    },
+    {
+      "id": "card_shotgun",
+      "item": "Confetti Shotgun",
+      "text": "MODEL 02 CONFETTI SHOTGUN — 12-gauge festive deterrence. Cleanup billed to contractor.",
+      "x": -2.45,
+      "y": 0.80,
+      "z": 0.20
+    },
+    {
+      "id": "card_chicken",
+      "item": "Tactical Rubber Chicken",
+      "text": "MODEL 03 TACTICAL CHICKEN — Grade-A vulcanized latex. Not USDA inspected for exorcism.",
+      "x": -11.28,
+      "y": 0.86,
+      "z": -1.95
+    },
+    {
+      "id": "card_grenade",
+      "item": "Surplus Dud Grenade",
+      "text": "MODEL 04 SURPLUS DUD — Timed delay calibrated to 'whenever it is funniest.' Keep receipt.",
+      "x": 0.35,
+      "y": 0.80,
+      "z": -6.30
+    }
+  ],
+  "patrolWaypoints": [
+    { "id": "wp_study_n", "x": 0.0, "z": -7.8 },
+    { "id": "wp_study_w", "x": -3.5, "z": -5.8 },
+    { "id": "wp_study_e", "x": 3.5, "z": -5.8 },
+    { "id": "wp_nw_corner", "x": -10.5, "z": -7.5 },
+    { "id": "wp_ne_corner", "x": 10.5, "z": -7.5 },
+    { "id": "wp_west_cross_outer", "x": -10.4, "z": -2.4 },
+    { "id": "wp_west_cross_inner", "x": -6.2, "z": -2.4 },
+    { "id": "wp_east_cross_inner", "x": 6.2, "z": -2.4 },
+    { "id": "wp_east_cross_outer", "x": 10.4, "z": -2.4 },
+    { "id": "wp_hall_center", "x": 0.0, "z": -0.3 },
+    { "id": "wp_hall_south", "x": 0.0, "z": 2.5 },
+    { "id": "wp_west_aisle", "x": -8.0, "z": 0.4 },
+    { "id": "wp_east_aisle", "x": 8.0, "z": 0.4 },
+    { "id": "wp_foyer_w", "x": -8.2, "z": 5.5 },
+    { "id": "wp_foyer_c", "x": 0.0, "z": 5.4 },
+    { "id": "wp_foyer_e", "x": 8.2, "z": 5.5 }
+  ]
+}
