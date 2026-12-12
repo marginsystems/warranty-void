@@ -5,3 +5,5 @@ qa_shots/
 blender/previews/
 .DS_Store
 *.log
+
+assets_raw
