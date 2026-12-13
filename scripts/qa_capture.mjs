@@ -105,6 +105,59 @@ await page.waitForTimeout(400);
 await page.screenshot({ path: path.join(OUT, '05b_win_report.png') });
 console.log('[QA] Saved 05b_win_report.png');
 
+// 5b. Visceral Jumpscare face-lunge frame!
+await page.evaluate(() => window.__WARRANTY_VOID__.stageShot('jumpscare'));
+await page.waitForTimeout(180);
+await page.screenshot({ path: path.join(OUT, '06_jumpscare.png') });
+console.log('[QA] Saved 06_jumpscare.png');
+
+// 6. ZERO-FREEZE ITEM PICKUP STRESS BENCHMARK (Measures max frame time across all 5 fuse pickups, card pickup, breaker install & flashlight toggle!)
+const freezeStats = await page.evaluate(() => new Promise((resolve) => {
+  const api = window.__WARRANTY_VOID__;
+  api.startShift('librarian');
+  const sim = api.sim;
+  // Keep monster far away during pure pickup benchmark
+  sim.monster.x = 10;
+  sim.monster.z = -7;
+
+  let maxFrameMs = 0;
+  let lastT = performance.now();
+  let step = 0;
+  const actions = [
+    ...sim.fuses.map((f) => () => { sim.player.x = f.x; sim.player.z = f.z; window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); }),
+    () => { const c = sim.warrantyCards[0]; sim.player.x = c.x; sim.player.z = c.z; window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); },
+    () => { sim.player.x = sim.layout.breakerPanel.interactPos.x; sim.player.z = sim.layout.breakerPanel.interactPos.z; window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); },
+    () => { sim.player.flashlightOn = false; },
+    () => { window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyF' })); },
+  ];
+
+  let frameCount = 0;
+  function loop(now) {
+    const dtMs = now - lastT;
+    lastT = now;
+    if (frameCount > 3 && dtMs > maxFrameMs) maxFrameMs = dtMs;
+    frameCount++;
+    if (frameCount % 4 === 0 && step < actions.length) {
+      actions[step++]();
+    }
+    if (step >= actions.length && frameCount > actions.length * 4 + 10) {
+      resolve({
+        maxFrameMs: Math.round(maxFrameMs * 10) / 10,
+        fusesCollected: sim.stats.fusesCollected,
+        fusesInstalled: sim.stats.fusesInstalled,
+        cardsCollected: sim.stats.cardsCollected,
+      });
+    } else {
+      requestAnimationFrame(loop);
+    }
+  }
+  requestAnimationFrame(loop);
+}));
+console.log('[QA] Zero-Freeze Pickup Stress Benchmark:', JSON.stringify(freezeStats));
+if (freezeStats.maxFrameMs > 90) {
+  errors.push(`Pickup frame hitch detected: maxFrameMs=${freezeStats.maxFrameMs}ms`);
+}
+
 // Clean HUD-less dramatic 16:9 hero cover art capture!
 await page.evaluate(() => window.__WARRANTY_VOID__.stageShot('cover'));
 await page.waitForTimeout(1050);

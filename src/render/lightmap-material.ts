@@ -3,20 +3,31 @@ import type { ArchiveManifest } from '../sim/types.ts';
 
 /**
  * Patches Three.js MeshStandardMaterials with Cycles HDR multi-bounce night-horror GI lightmaps:
- * - Zeroes uniform diffuse IBL so deep shadows stay atmospheric and moody (never washed out).
- * - Preserves live real-time Flashlight SpotLight + Fuse PointLights + indoor specular reflections
- *   with Frostbite specular occlusion grounded by local baked irradiance.
+ * - Oppressive horror lightmap scaling (deep midnight shadow corridors so the narrow flashlight
+ *   beam becomes your lifeline!)
+ * - Darkens & desaturates bright wood/book materials into weathered gothic mahogany & aged leather
+ * - SINGLE shared customProgramCacheKey across all lightmapped materials -> ZERO duplicate
+ *   shader compilation & ZERO runtime stalls!
  */
 export function patchCyclesLightmapMaterial(
   mat: THREE.MeshStandardMaterial,
   lightMap: THREE.Texture,
   lightmapScale: number,
 ): void {
-  // Cycles DIFFUSE pass stores (irradiance / PI); Three.js divides lightMap by PI.
-  // Scale cleanly so moonlight blue bounce & warm amber reading pools remain legible in dark corridors!
   mat.lightMap = lightMap;
-  mat.lightMapIntensity = lightmapScale * Math.PI * 1.48;
-  mat.envMapIntensity = mat.name.includes('Parquet') ? 0.55 : mat.name.includes('Brass') ? 1.15 : 0.72;
+  // Oppressive horror GI level: silhouettes stay barely readable in moonlit rooms while book-stack
+  // corridors drop into deep scary shadow until cut by your flashlight beam!
+  mat.lightMapIntensity = lightmapScale * Math.PI * 0.44;
+  mat.envMapIntensity = mat.name.includes('Parquet') ? 0.34 : mat.name.includes('Brass') ? 0.85 : 0.28;
+
+  // Stain bright blond Poly Haven shelves & colorful toy-like book spines down into dark antique gothic archive patina!
+  const hsl = { h: 0, s: 0, l: 0 };
+  mat.color.getHSL(hsl);
+  if (mat.name.toLowerCase().includes('book') || mat.name.toLowerCase().includes('shelf') || mat.name.toLowerCase().includes('wood')) {
+    mat.color.setHSL(hsl.h, hsl.s * 0.48, hsl.l * 0.50);
+  } else {
+    mat.color.setHSL(hsl.h, hsl.s * 0.62, hsl.l * 0.66);
+  }
 
   for (const tex of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) {
     if (tex) {
@@ -29,7 +40,8 @@ export function patchCyclesLightmapMaterial(
   }
 
   const prevCompile = mat.onBeforeCompile;
-  mat.customProgramCacheKey = () => `wv_cycles_lm_v1_${mat.name}`;
+  // CRITICAL: Shared key across all archive materials so WebGL2 compiles ONE program instead of 40!
+  mat.customProgramCacheKey = () => 'wv_cycles_horror_lm_v2';
   mat.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile(shader, renderer);
 
@@ -40,17 +52,16 @@ export function patchCyclesLightmapMaterial(
         `
         #include <lights_fragment_maps>
         #ifdef USE_LIGHTMAP
-          // Zero uniform diffuse IBL so Cycles baked moonlight + warm lamps drive all static GI,
-          // while dynamic Three.js flashlight SpotLight adds cleanly in direct lighting!
+          // Zero uniform diffuse IBL so Cycles shadows stay pitch-deep and oppressive
           iblIrradiance = vec3( 0.0 );
 
           vec3 cyclesDiffuse = lightMapIrradiance * RECIPROCAL_PI;
           float lmLum = dot( cyclesDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) );
-          float localVis = clamp( pow( lmLum * 1.35 + 0.06, 0.55 ), 0.08, 1.0 );
+          float localVis = clamp( pow( lmLum * 1.15 + 0.025, 0.65 ), 0.03, 1.0 );
           float dotNV_lm = saturate( dot( geometryNormal, geometryViewDir ) );
           float specOcc = computeSpecularOcclusion( dotNV_lm, localVis, material.roughness );
-          float metalLift = mix( specOcc, mix( specOcc, 1.0, 0.50 ), material.metalness );
-          radiance *= clamp( metalLift * ( 0.65 + 0.55 * clamp( lmLum, 0.0, 1.5 ) ), 0.06, 1.30 );
+          float metalLift = mix( specOcc, mix( specOcc, 1.0, 0.42 ), material.metalness );
+          radiance *= clamp( metalLift * ( 0.45 + 0.55 * clamp( lmLum, 0.0, 1.4 ) ), 0.03, 1.15 );
         #endif
         `,
       );
@@ -70,10 +81,9 @@ export async function loadCyclesLightMaps(
   await Promise.all(
     entries.map(async ([name, url]) => {
       const tex = await loader.loadAsync(url);
-      // Blender save_render writes top-down; glTF flips V -> flipY = false aligns 1:1
       tex.flipY = false;
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.channel = 1; // TEXCOORD_1 (UVMap_LM)
+      tex.channel = 1;
       tex.anisotropy = Math.min(8, maxAnisotropy);
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
@@ -90,6 +100,7 @@ export async function loadCyclesLightMaps(
 
 export interface PatchedArchiveRefs {
   exitSignMat: THREE.MeshBasicMaterial | null;
+  lampBulbs: Array<{ mat: THREE.MeshBasicMaterial; pos: THREE.Vector3 }>;
 }
 
 export function applyCyclesLightmapsToArchive(
@@ -99,45 +110,50 @@ export function applyCyclesLightmapsToArchive(
 ): PatchedArchiveRefs {
   const clonedCache = new Map<string, THREE.Material>();
   let exitSignMat: THREE.MeshBasicMaterial | null = null;
+  const lampBulbs: Array<{ mat: THREE.MeshBasicMaterial; pos: THREE.Vector3 }> = [];
 
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     const name = obj.name;
 
-    // Moonlit gothic casement glass panes
+    // Cold moonlit gothic casement glass panes
     if (name.startsWith('WindowGlass')) {
       obj.castShadow = false;
       obj.receiveShadow = false;
       obj.material = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(0x6e98cf),
-        emissive: new THREE.Color(0x1e3866),
-        emissiveIntensity: 0.75,
-        roughness: 0.08,
+        color: new THREE.Color(0x3a567d),
+        emissive: new THREE.Color(0x0c1a36),
+        emissiveIntensity: 0.65,
+        roughness: 0.12,
         metalness: 0.05,
         transparent: true,
-        opacity: 0.28,
-        envMapIntensity: 1.5,
+        opacity: 0.34,
+        envMapIntensity: 1.0,
         depthWrite: false,
       });
       return;
     }
 
-    // Glowing banker's reading lamp bulbs (triggers selective bloom!)
+    // Flickering antique banker reading lamp bulbs (dim & sputter when monster stalks nearby!)
     if (name.startsWith('LampBulb_')) {
       obj.castShadow = false;
       obj.receiveShadow = false;
-      obj.material = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(3.4, 2.3, 1.05),
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(2.4, 1.55, 0.68),
       });
+      obj.material = mat;
+      const wp = new THREE.Vector3();
+      obj.getWorldPosition(wp);
+      lampBulbs.push({ mat, pos: wp });
       return;
     }
 
-    // Exit Sign Glow Panel (transitions red -> green when shutter unlocks!)
+    // Exit Sign Glow Panel (eerie red emergency glow -> green when unlocked!)
     if (name.includes('ExitSignGlow')) {
       obj.castShadow = false;
       obj.receiveShadow = false;
       exitSignMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(3.2, 0.35, 0.2),
+        color: new THREE.Color(2.8, 0.25, 0.14),
       });
       obj.material = exitSignMat;
       return;
@@ -160,7 +176,7 @@ export function applyCyclesLightmapsToArchive(
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if (m instanceof THREE.MeshStandardMaterial) {
-          m.envMapIntensity = 0.75;
+          m.envMapIntensity = 0.35;
         }
       }
       return;
@@ -185,5 +201,5 @@ export function applyCyclesLightmapsToArchive(
     }
   });
 
-  return { exitSignMat };
+  return { exitSignMat, lampBulbs };
 }

@@ -114,13 +114,15 @@ export class WorldDynamicObjects {
   private readonly breakerSparkLight: THREE.PointLight;
   private readonly breakerPos = new THREE.Vector3();
   private sparkFlashTimer = 0;
-  private readonly sparks: SparkParticle[] = [];
-
+  private readonly sparkPool: SparkParticle[] = [];
   private readonly sconceLights: THREE.PointLight[] = [];
 
+  // Fuse geometry roots are detached from their permanently-visible PointLights -> ZERO WebGL shader recompiles on pickup!
   private readonly fuseMeshes = new Map<string, { root: THREE.Group; light: THREE.PointLight }>();
   private readonly cardMeshes = new Map<string, THREE.Mesh>();
   private readonly projectileMeshes = new Map<number, THREE.Group>();
+  private readonly chickenMeshPool: THREE.Group[] = [];
+  private readonly grenadeMeshPool: THREE.Group[] = [];
 
   private readonly phoneRingMesh: THREE.Mesh;
   private readonly phoneLight: THREE.PointLight;
@@ -137,8 +139,9 @@ export class WorldDynamicObjects {
   private readonly blastMat: THREE.MeshBasicMaterial;
   private blastTimer = 0;
 
-  // Acoustic floor rings
-  private readonly soundRings: SoundRing[] = [];
+  // Pooled acoustic floor rings (zero runtime material allocations!)
+  private readonly soundRingPool: SoundRing[] = [];
+  private soundRingCursor = 0;
   private readonly ringGeo = new THREE.RingGeometry(0.84, 1.0, 32);
 
   // Floating atmospheric dust motes
@@ -325,12 +328,53 @@ export class WorldDynamicObjects {
         fRoot.add(cap);
       }
 
-      const pt = new THREE.PointLight(0xffa430, 2.8, 5.8, 1.8);
-      pt.position.set(0, 0.18, 0);
-      fRoot.add(pt);
+      // CRITICAL FIX: Attach PointLight directly to this.group (NOT fRoot) so hiding fRoot on pickup
+      // NEVER changes NUM_POINT_LIGHTS and NEVER triggers a WebGL2 shader recompile freeze!
+      const pt = new THREE.PointLight(0xff9828, 1.55, 3.8, 2.0);
+      pt.position.set(f.x, f.y + 0.27, f.z);
+      this.group.add(pt);
 
       this.group.add(fRoot);
       this.fuseMeshes.set(f.id, { root: fRoot, light: pt });
+    }
+
+    // Pre-allocate breaker spark pool (14 meshes) -> ZERO allocations/shader compiles on fuse install!
+    const sparkGeo = new THREE.BoxGeometry(0.018, 0.018, 0.018);
+    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xb8f4ff });
+    for (let i = 0; i < 14; i++) {
+      const m = new THREE.Mesh(sparkGeo, sparkMat);
+      m.visible = false;
+      this.group.add(m);
+      this.sparkPool.push({ mesh: m, vx: 0, vy: 0, vz: 0, age: 1, maxAge: 0.25 });
+    }
+
+    // Pre-allocate acoustic ring pool (8 rings) -> ZERO runtime material allocations!
+    for (let i = 0; i < 8; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffcc40,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(this.ringGeo, mat);
+      mesh.visible = false;
+      this.group.add(mesh);
+      this.soundRingPool.push({ mesh, mat, age: 1, maxAge: 0.85, maxRadius: 3.0 });
+    }
+
+    // Pre-allocate projectile mesh pools (1 rubber chicken + 2 dud grenades) -> ZERO first-throw hitch!
+    for (let i = 0; i < 2; i++) {
+      const ch = this.createProjectileMesh('rubber_chicken');
+      ch.visible = false;
+      this.group.add(ch);
+      this.chickenMeshPool.push(ch);
+
+      const gr = this.createProjectileMesh('dud_grenade');
+      gr.visible = false;
+      this.group.add(gr);
+      this.grenadeMeshPool.push(gr);
     }
 
     // -------------------------------------------------------------
@@ -462,11 +506,11 @@ export class WorldDynamicObjects {
     const moteTex = new THREE.CanvasTexture(moteCanvas);
 
     const moteMat = new THREE.PointsMaterial({
-      color: 0xd4e6ff,
+      color: 0xb8b2a2,
       map: moteTex,
-      size: 0.055,
+      size: 0.038,
       transparent: true,
-      opacity: 0.30,
+      opacity: 0.14,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -654,21 +698,16 @@ export class WorldDynamicObjects {
     const sx = this.breakerPos.x - 0.245 + Math.max(0, Math.min(4, slotIndex)) * 0.122;
     const sy = this.breakerPos.y;
     const sz = this.breakerPos.z;
-    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xb8f4ff });
-    const sparkGeo = new THREE.BoxGeometry(0.018, 0.018, 0.018);
 
-    for (let i = 0; i < 14; i++) {
-      const m = new THREE.Mesh(sparkGeo, sparkMat);
-      m.position.set(sx, sy, sz);
-      this.group.add(m);
-      this.sparks.push({
-        mesh: m,
-        vx: (Math.random() - 0.5) * 2.4,
-        vy: 0.5 + Math.random() * 2.2,
-        vz: -(0.6 + Math.random() * 2.0),
-        age: 0,
-        maxAge: 0.22 + Math.random() * 0.22,
-      });
+    for (const sp of this.sparkPool) {
+      sp.mesh.position.set(sx, sy, sz);
+      sp.mesh.scale.setScalar(1);
+      sp.mesh.visible = true;
+      sp.vx = (Math.random() - 0.5) * 2.4;
+      sp.vy = 0.5 + Math.random() * 2.2;
+      sp.vz = -(0.6 + Math.random() * 2.0);
+      sp.age = 0;
+      sp.maxAge = 0.22 + Math.random() * 0.22;
     }
   }
 
@@ -712,19 +751,16 @@ export class WorldDynamicObjects {
   }
 
   spawnSoundRing(x: number, z: number, colorHex: number, maxRadius = 3.2): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.65,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(this.ringGeo, mat);
-    mesh.position.set(x, 0.04, z);
-    mesh.scale.setScalar(0.15);
-    this.group.add(mesh);
-    this.soundRings.push({ mesh, mat, age: 0, maxAge: 0.85, maxRadius });
+    const r = this.soundRingPool[this.soundRingCursor % this.soundRingPool.length];
+    this.soundRingCursor++;
+    r.mat.color.setHex(colorHex);
+    r.mat.opacity = 0.42;
+    r.mesh.position.set(x, 0.04, z);
+    r.mesh.scale.setScalar(0.15);
+    r.mesh.visible = true;
+    r.age = 0;
+    r.maxAge = 0.78;
+    r.maxRadius = maxRadius;
   }
 
   triggerBlast(x: number, y: number, z: number): void {
@@ -781,10 +817,37 @@ export class WorldDynamicObjects {
     return g;
   }
 
-  update(sim: WarrantyVoidSim, exitSignMat: THREE.MeshBasicMaterial | null, time: number, dt: number): void {
-    // 0. Subtle warm candle-like flicker on Hero Central Wall antique brass sconces
+  update(
+    sim: WarrantyVoidSim,
+    exitSignMat: THREE.MeshBasicMaterial | null,
+    lampBulbs: Array<{ mat: THREE.MeshBasicMaterial; pos: THREE.Vector3 }>,
+    time: number,
+    dt: number,
+  ): void {
+    // 0. Horror proximity electrical flickering on sconce lights & reading lamp bulbs when monster is nearby!
+    const mx = sim.monster.x;
+    const mz = sim.monster.z;
+    const hallMonsterDist = Math.hypot(mx, mz + 3.5);
+    const hallFlicker =
+      hallMonsterDist < 8.5
+        ? Math.sin(time * 43.0) * Math.sin(time * 19.3) > -0.22
+          ? 0.22 + 0.78 * (hallMonsterDist / 8.5)
+          : 0.04
+        : 1.0;
     for (let i = 0; i < this.sconceLights.length; i++) {
-      this.sconceLights[i].intensity = 2.0 + Math.sin(time * 7.2 + i * 2.1) * 0.22 + Math.sin(time * 19.0 + i) * 0.08;
+      this.sconceLights[i].intensity =
+        (1.15 + Math.sin(time * 7.2 + i * 2.1) * 0.16 + Math.sin(time * 19.0 + i) * 0.06) * hallFlicker;
+    }
+
+    for (let i = 0; i < lampBulbs.length; i++) {
+      const lb = lampBulbs[i];
+      const d = Math.hypot(lb.pos.x - mx, lb.pos.z - mz);
+      let f = 1.0;
+      if (d < 7.5) {
+        const sputter = Math.sin(time * 49.0 + i * 3.1) * Math.sin(time * 23.0 + i);
+        f = sputter > -0.15 ? 0.25 + 0.75 * (d / 7.5) : 0.03;
+      }
+      lb.mat.color.setRGB(2.4 * f, 1.55 * f, 0.68 * f);
     }
 
     // 1. Exit Shutter lift animation + Red -> Emerald Green EXIT sign
@@ -822,12 +885,11 @@ export class WorldDynamicObjects {
     } else {
       this.breakerSparkLight.intensity = 0;
     }
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const sp = this.sparks[i];
+    for (const sp of this.sparkPool) {
+      if (!sp.mesh.visible) continue;
       sp.age += dt;
       if (sp.age >= sp.maxAge) {
-        this.group.remove(sp.mesh);
-        this.sparks.splice(i, 1);
+        sp.mesh.visible = false;
       } else {
         sp.vy -= 9.8 * dt;
         sp.mesh.position.x += sp.vx * dt;
@@ -837,7 +899,7 @@ export class WorldDynamicObjects {
       }
     }
 
-    // 3. Fuses floating bob & warm electric flicker
+    // 3. Fuses floating bob & warm electric flicker (PointLight stays ALWAYS visible; intensity=0 when picked up!)
     for (const f of sim.fuses) {
       const entry = this.fuseMeshes.get(f.id);
       if (!entry) continue;
@@ -845,7 +907,9 @@ export class WorldDynamicObjects {
       if (!f.collected) {
         entry.root.position.y = f.y + 0.11 + Math.sin(time * 3.1 + f.x) * 0.025;
         entry.root.rotation.y = time * 1.4 + f.z;
-        entry.light.intensity = 2.6 + Math.sin(time * 15.0 + f.x * 3.0) * 0.45;
+        entry.light.intensity = 1.45 + Math.sin(time * 15.0 + f.x * 3.0) * 0.30;
+      } else {
+        entry.light.intensity = 0;
       }
     }
 
@@ -879,15 +943,22 @@ export class WorldDynamicObjects {
       for (const n of this.musicNotes) n.sprite.visible = false;
     }
 
-    // 6. Sync Thrown Rubber Chicken & Dud Grenade Projectiles
+    // 6. Sync Thrown Rubber Chicken & Dud Grenade Projectiles from pre-allocated pools (ZERO runtime compiles!)
     const activeIds = new Set<number>();
     for (const pr of sim.projectiles) {
       if (pr.pickedUp || pr.detonated) continue;
       activeIds.add(pr.id);
       let mesh = this.projectileMeshes.get(pr.id);
       if (!mesh) {
-        mesh = this.createProjectileMesh(pr.kind);
-        this.group.add(mesh);
+        const pool = pr.kind === 'rubber_chicken' ? this.chickenMeshPool : this.grenadeMeshPool;
+        const freeMesh = pool.find((m) => !m.visible);
+        if (freeMesh) {
+          mesh = freeMesh;
+        } else {
+          mesh = this.createProjectileMesh(pr.kind);
+          this.group.add(mesh);
+        }
+        mesh.visible = true;
         this.projectileMeshes.set(pr.id, mesh);
       }
       mesh.position.set(pr.x, pr.y, pr.z);
@@ -901,7 +972,7 @@ export class WorldDynamicObjects {
     }
     for (const [id, mesh] of this.projectileMeshes.entries()) {
       if (!activeIds.has(id)) {
-        this.group.remove(mesh);
+        mesh.visible = false;
         this.projectileMeshes.delete(id);
       }
     }
@@ -955,18 +1026,16 @@ export class WorldDynamicObjects {
       if (this.blastTimer <= 0) this.blastSphere.visible = false;
     }
 
-    // 9. Floor Acoustic Rings
-    for (let i = this.soundRings.length - 1; i >= 0; i--) {
-      const r = this.soundRings[i];
+    // 9. Pooled Floor Acoustic Rings (zero runtime material allocation/dispose!)
+    for (const r of this.soundRingPool) {
+      if (!r.mesh.visible) continue;
       r.age += dt;
       if (r.age >= r.maxAge) {
-        this.group.remove(r.mesh);
-        r.mat.dispose();
-        this.soundRings.splice(i, 1);
+        r.mesh.visible = false;
       } else {
         const t = r.age / r.maxAge;
         r.mesh.scale.setScalar(0.15 + t * r.maxRadius);
-        r.mat.opacity = (1 - t) * 0.55;
+        r.mat.opacity = (1 - t) * 0.42;
       }
     }
 

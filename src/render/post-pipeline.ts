@@ -6,11 +6,12 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
 /**
- * Horror Cinematic AgX Finishing Pass:
- * - Blender 4.4 AgX Punchy tone mapping (rich midnight shadows, warm golden lamp roll-off)
- * - Dynamic proximity heartbeat crimson-dark vignette & edge chromatic aberration
- * - Luminance-aware 35mm horror film grain
- * - Smooth eyelid blink shutter (for Gary mode!) & dud-grenade concussive flashbang decay
+ * Oppressive A24 / P.T. Horror AgX Finishing Pass:
+ * - Deep cold-teal shadow grade with harsh tungsten contrast
+ * - Claustrophobic tunnel-vision vignette tightening as the monster closes in
+ * - Heavy proximity heartbeat crimson pulse, chromatic split, & 35mm dark-room grain
+ * - Visceral horizontal VHS/trauma distortion glitch during jumpscare catch!
+ * - Smooth curved eyelid blink shutter (Gary mode) & dud-grenade flashbang whiteout
  */
 class HorrorFilmPass extends Pass {
   private readonly fsQuad: FullScreenQuad;
@@ -23,11 +24,12 @@ class HorrorFilmPass extends Pass {
       uniforms: {
         tDiffuse: { value: null },
         uTime: { value: 0 },
-        uExposure: { value: 1.32 },
+        uExposure: { value: 1.08 },
         uDanger: { value: 0 }, // 0..1 proximity terror + heartbeat pulse
+        uScare: { value: 0 }, // 0..1 visceral jumpscare trauma glitch
         uBlink: { value: 0 }, // 0..1 eyelid shutter close
         uFlash: { value: 0 }, // 0..1 dud grenade concussive whiteout
-        uGrain: { value: 0.026 },
+        uGrain: { value: 0.036 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -41,6 +43,7 @@ class HorrorFilmPass extends Pass {
         uniform float uTime;
         uniform float uExposure;
         uniform float uDanger;
+        uniform float uScare;
         uniform float uBlink;
         uniform float uFlash;
         uniform float uGrain;
@@ -79,11 +82,14 @@ class HorrorFilmPass extends Pass {
           val = agxDefaultContrastApprox(val);
           val = agx_mat_inv * val;
 
-          // Cinematic A24 horror grade: slightly deeper shadows, crisp warm-vs-moonlit separation
+          // Deep desaturated A24 midnight horror contrast with cold-slate dark shadows
           vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
           float luma = dot(val, lumaW);
-          val = pow(max(val, vec3(0.0)), vec3(1.03));
-          val = mix(vec3(luma), val, 1.12);
+          val = pow(max(val, vec3(0.0)), vec3(1.12));
+          val = mix(vec3(luma), val, 0.88);
+          // Cool bleak shadow push
+          float shadowMask = 1.0 - smoothstep(0.0, 0.35, luma);
+          val = mix(val, val * vec3(0.86, 0.94, 1.08), shadowMask * 0.42);
           return clamp(val, 0.0, 1.0);
         }
 
@@ -94,41 +100,52 @@ class HorrorFilmPass extends Pass {
         }
 
         void main() {
-          vec2 fromCenter = vUv - 0.5;
+          vec2 uv = vUv;
+
+          // Visceral horizontal tear / trauma jitter during jumpscare!
+          if (uScare > 0.01) {
+            float band = floor(uv.y * 42.0);
+            float tear = (hash12(vec2(band, floor(uTime * 36.0))) - 0.5) * 0.045 * uScare;
+            uv.x = clamp(uv.x + tear, 0.001, 0.999);
+          }
+
+          vec2 fromCenter = uv - 0.5;
           float r2 = dot(fromCenter, fromCenter);
 
-          // Micro chromatic aberration increases with monster proximity!
-          float caAmount = 0.0014 + uDanger * 0.0075;
-          vec2 caOff = fromCenter * r2 * caAmount * 3.2;
-          float r = texture2D(tDiffuse, clamp(vUv + caOff, 0.001, 0.999)).r;
-          float g = texture2D(tDiffuse, clamp(vUv, 0.001, 0.999)).g;
-          float b = texture2D(tDiffuse, clamp(vUv - caOff, 0.001, 0.999)).b;
+          // Chromatic edge split surges with danger & jumpscare trauma!
+          float caAmount = 0.0018 + uDanger * 0.011 + uScare * 0.022;
+          vec2 caOff = fromCenter * r2 * caAmount * 3.5;
+          float r = texture2D(tDiffuse, clamp(uv + caOff, 0.001, 0.999)).r;
+          float g = texture2D(tDiffuse, clamp(uv, 0.001, 0.999)).g;
+          float b = texture2D(tDiffuse, clamp(uv - caOff, 0.001, 0.999)).b;
 
           vec3 hdr = vec3(r, g, b) * uExposure;
           vec3 col = agxToneMapping(hdr);
 
           // Concussive Dud Grenade flashbang whiteout
-          col = mix(col, vec3(1.0, 0.97, 0.88), clamp(uFlash, 0.0, 1.0));
+          col = mix(col, vec3(1.0, 0.96, 0.86), clamp(uFlash, 0.0, 1.0));
 
-          // Natural horror optical vignette + pulsing crimson heartbeat edge tint when monster is near!
-          float baseVig = clamp(1.0 - r2 * 0.92, 0.42, 1.0);
+          // Heavy claustrophobic tunnel-vision vignette tightening as terror builds!
+          float vigStrength = 1.38 + uDanger * 0.85 + uScare * 0.9;
+          float baseVig = clamp(1.0 - r2 * vigStrength, 0.12, 1.0);
           col *= baseVig;
 
-          float edgeMask = smoothstep(0.14, 0.58, r2);
-          vec3 crimsonTint = vec3(0.55, 0.04, 0.05);
-          col = mix(col, col * 0.35 + crimsonTint * 0.42, edgeMask * uDanger * 0.72);
+          // Pulsing dark-blood adrenaline perimeter tint
+          float edgeMask = smoothstep(0.10, 0.52, r2);
+          vec3 bloodTint = vec3(0.45, 0.02, 0.03);
+          col = mix(col, col * 0.25 + bloodTint * 0.55, edgeMask * clamp(uDanger + uScare * 0.8, 0.0, 1.0) * 0.85);
 
-          // Organic fine 35mm horror film grain
-          float n = hash12(gl_FragCoord.xy + fract(uTime * 23.17) * 100.0) - 0.5;
+          // Gritty 35mm dark-room horror grain
+          float n = hash12(gl_FragCoord.xy + fract(uTime * 27.13) * 100.0) - 0.5;
           float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          float grainWeight = (uGrain + uDanger * 0.025) * (1.0 - smoothstep(0.68, 1.0, luma));
+          float grainWeight = (uGrain + uDanger * 0.038 + uScare * 0.08) * (1.0 - smoothstep(0.65, 1.0, luma));
           col = clamp(col + n * grainWeight, 0.0, 1.0);
 
-          // Smooth curved eyelid blink shutter (top & bottom lids meet smoothly!)
+          // Smooth curved eyelid blink shutter (top & bottom lids snap shut!)
           if (uBlink > 0.001) {
-            float lidCurve = abs(vUv.y - 0.5) + 0.08 * (fromCenter.x * fromCenter.x);
-            float openHalf = mix(0.56, -0.04, clamp(uBlink, 0.0, 1.0));
-            float lidMask = 1.0 - smoothstep(openHalf - 0.045, openHalf + 0.02, lidCurve);
+            float lidCurve = abs(vUv.y - 0.5) + 0.09 * (fromCenter.x * fromCenter.x);
+            float openHalf = mix(0.56, -0.05, clamp(uBlink, 0.0, 1.0));
+            float lidMask = 1.0 - smoothstep(openHalf - 0.04, openHalf + 0.02, lidCurve);
             col *= lidMask;
           }
 
@@ -159,6 +176,7 @@ export interface HorrorPostPipeline {
   render: (params: {
     time: number;
     danger: number;
+    scare?: number;
     blink: number;
     flash: number;
     exposure?: number;
@@ -188,8 +206,7 @@ export function createHorrorPostPipeline(
   composer.setSize(window.innerWidth, window.innerHeight);
 
   const renderPass = new RenderPass(scene, camera);
-  // Crisp selective bloom ONLY on hot banker lamps, fuse sparks, & glowing monster spectacles (zero milky haze!)
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.14, 0.34, 1.75);
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.36, 1.65);
   const smaaPass = new SMAAPass();
   const filmPass = new HorrorFilmPass();
 
@@ -199,9 +216,10 @@ export function createHorrorPostPipeline(
   composer.addPass(filmPass);
 
   return {
-    render({ time, danger, blink, flash, exposure = 1.36 }) {
+    render({ time, danger, scare = 0, blink, flash, exposure = 1.08 }) {
       filmPass.material.uniforms.uTime.value = time;
       filmPass.material.uniforms.uDanger.value = danger;
+      filmPass.material.uniforms.uScare.value = scare;
       filmPass.material.uniforms.uBlink.value = blink;
       filmPass.material.uniforms.uFlash.value = flash;
       filmPass.material.uniforms.uExposure.value = exposure;

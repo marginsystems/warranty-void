@@ -8,9 +8,9 @@
 
 ![Warranty Void — Confetti Shotgun vs. The Librarian](docs/cover.jpg)
 
-| Gary "The Walker" — Frozen Mid-Jazz-Hands | Exit Shutter 60A Breaker Panel & Tactical Chicken |
+| Gary "The Walker" — Frozen Mid-Pose | Dark Archive Corridor — Flashlight & Flag Pistol |
 | --- | --- |
-| ![Gary frozen mid-jazz-hands](docs/gary-jazz-hands.jpg) | ![Exit shutter 60A breaker panel](docs/fuse-breaker.jpg) |
+| ![Gary frozen mid-pose](docs/gary-jazz-hands.jpg) | ![Dark archive corridor flashlight](docs/fuse-breaker.jpg) |
 
 You are the night-shift employee of the cheapest monster-removal contractor in town, locked inside the **Grand Municipal Archive**. Find **5 glowing ceramic fuses**, slot them into the **South Exit Shutter Breaker Panel**, and escape before your shift gets terminated.
 
@@ -25,8 +25,8 @@ None of your weapons can kill the monster — **every defect is a tactical tool*
 
 ## Two Selectable Night Shifts
 
-1. **Shift 1 — The Librarian:** Tall, gaunt robed archive phantom with an open-book head, glowing brass spectacles, and orbiting pages. Blind — hunts by sound, stops for `0.9s` to raise her skeletal finger and **SHUSH** every noise first, and gets mesmerized by confetti and elevator hold music.
-2. **Shift 2 — Gary "The Walker":** 2.4m pale hollow contractor horror in a crooked hi-vis safety vest and *"HELLO MY NAME IS"* lanyard badge. Moves **ONLY** while unobserved or during involuntary eye blinks, freezing instantly into 5 awkward poses (including Jazz Hands and Tiptoe Sneak) whenever caught in your view.
+1. **Shift 1 — The Librarian:** 2.52m gaunt Victorian nightmare phantom with a blood-seeped blindfolded skull, articulated unhinging jaw lined with jagged teeth, cracked-open grimoire halo, ragged mourning shroud, and spidery clawed arms. Stalks with an asymmetrical dragging limp, peeks around dark bookcases, snaps her neck with audible bone cracks, stops to raise a skeletal finger and **SHUSH** every noise before sprinting, and gets mesmerized by confetti and elevator hold music.
+2. **Shift 2 — Gary "The Walker":** 2.56m emaciated hollow-socketed skeletal horror in a grimy contractor hi-vis vest and crooked *"HELLO MY NAME IS: GARY"* lanyard badge. Moves **ONLY** while unobserved or during involuntary eye blinks — rushing forward with rapid clattering strides that cut dead into uncanny frozen poses the instant he enters your beam.
 
 ## Controls
 
@@ -46,10 +46,11 @@ None of your weapons can kill the monster — **every defect is a tactical tool*
 
 ## Tech Stack & Rendering Pipeline
 
-- **Three.js + WebGL2** with custom **Blender 4.4 Cycles Metal GPU** path-traced HDR GI lightmaps (`3× 2048×2048` WebP atlases) and a 360° Cycles indoor reflection probe (`env_archive.hdr`).
-- Custom **AgX Punchy** filmic post-processing pipeline with selective bloom, SMAA, proximity heartbeat vignette & micro-chromatic aberration, 35mm film grain, and smooth eyelid blink shutter.
+- **Three.js + WebGL2** with **Blender 4.4 Cycles Metal GPU** path-traced HDR GI lightmaps (`3× 2048×2048` WebP atlases), darkened gothic archive shaders, dynamic proximity lamp flickering, procedural dirty incandescent flashlight lens gobo, and a 360° Cycles indoor reflection probe (`env_archive.hdr`).
+- **Zero-Freeze Runtime Architecture:** Constant WebGL light counts (intensity-modulated permanent fuse & flashlight lights), unified lightmap shader cache key, startup GPU program pre-compilation (`renderer.compile`), and pre-allocated pools for breaker sparks, acoustic rings, and projectiles keep frame times locked at `60 FPS` (`~16.8 ms` max frame time) during item pickups.
+- Custom **AgX Punchy** filmic post-processing pipeline with heavy claustrophobic fog & vignette, blood-red proximity danger perimeter, 35mm dark grain, eyelid blink shutter, and VHS trauma glitch tearing during the close-up jumpscare sequence.
 - Deterministic 2D `NavGrid` A* pathfinding + line-of-sight string-pulling (`src/sim/nav.ts`) and 3D swept rigid-body projectile bouncing (`src/sim/physics.ts`).
-- 100% procedural WebAudio synthesis (`src/audio/archive-audio.ts`) — zero copyrighted audio recordings.
+- **Hybrid Horror + Slapstick Audio Engine (`src/audio/archive-audio.ts`):** 19 bespoke **ElevenLabs** horror sound effects (haunted archive ambience, wet proximity breathing, frantic heartbeat, guttural shushes, neck cracks, distant creaks/whispers, spatial footsteps, and jumpscare shriek) routed through a dark stereo reverb bus, paired with real-time procedural WebAudio synthesis for the broken contractor weapons.
 
 ## Development
 

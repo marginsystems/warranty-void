@@ -119,6 +119,8 @@ export class WarrantyVoidSim {
   private nextId = 1;
   private stepAccum = 0;
   private monsterStepAccum = 0;
+  private monsterFootstepDist = 0;
+  private monsterTwitchTimer = 2.8;
   private rngState = 1337;
   private repathTimer = 0;
 
@@ -156,6 +158,8 @@ export class WarrantyVoidSim {
     this.recentNoises = [];
     this.stepAccum = 0;
     this.monsterStepAccum = 0;
+    this.monsterFootstepDist = 0;
+    this.monsterTwitchTimer = 2.8;
     this.repathTimer = 0;
 
     this.player = {
@@ -209,7 +213,11 @@ export class WarrantyVoidSim {
       observedByPlayer: false,
       wasObservedLastFrame: false,
       politeExcuseTimer: 0,
-      catchDist: 1.08,
+      catchDist: 1.12,
+      lurkPauseTimer: 0,
+      twitchImpulse: 0,
+      twitchSign: 1,
+      spotCooldown: 0,
     };
 
     this.fuses = this.layout.fuses.map((f) => ({ ...f, collected: false }));
@@ -227,6 +235,7 @@ export class WarrantyVoidSim {
       screams: 0,
       lastActionCause: 'Failed to Read the Contractor Handbook',
       causeOfDeath: '',
+      caughtByMonster: false,
     };
   }
 
@@ -742,7 +751,7 @@ export class WarrantyVoidSim {
           // Check if player forgot where it rolled!!
           const dp = Math.hypot(this.player.x - pr.x, this.player.z - pr.z);
           if (dp <= 4.6) {
-            this.killPlayer('Forgotten Dud Grenade', events);
+            this.killPlayer('Forgotten Dud Grenade', events, false);
           }
         }
       }
@@ -796,12 +805,16 @@ export class WarrantyVoidSim {
       m.path = this.nav.findPath(m.x, m.z, noise.x, noise.z);
       m.pathIndex = 0;
 
-      // Iconic Librarian behavior: stops for 0.9s to raise finger & SHUSH every new loud noise!
+      // Iconic Librarian behavior: head snaps violently with a bone crack, raises bony finger & SHUSHES!
       if (m.librarianState === 'PATROL' || (m.librarianState === 'INVESTIGATE_SPRINT' && noise.priority >= 3)) {
         m.librarianState = 'SHUSH';
-        m.stateTimer = 0.9;
+        m.stateTimer = 0.92;
         m.shushProgress = 0;
+        m.lurkPauseTimer = 0;
+        m.twitchImpulse = 1.0;
+        m.twitchSign = this.rand() < 0.5 ? -1 : 1;
         m.yaw = Math.atan2(noise.x - m.x, noise.z - m.z);
+        events.push({ type: 'monster_neck_crack', x: m.x, z: m.z });
         events.push({ type: 'shush', x: m.x, z: m.z });
       } else if (m.librarianState === 'DISTRACTED' && noise.kind === 'hold_music') {
         // Stay dancing at phone
@@ -812,6 +825,8 @@ export class WarrantyVoidSim {
   private stepMonster(dt: number, events: SimEvent[]): void {
     const m = this.monster;
     m.politeExcuseTimer = Math.max(0, m.politeExcuseTimer - dt);
+    m.spotCooldown = Math.max(0, m.spotCooldown - dt);
+    m.twitchImpulse = Math.max(0, m.twitchImpulse - dt * 2.8);
 
     if (m.stunTimer > 0) {
       m.stunTimer = Math.max(0, m.stunTimer - dt);
@@ -834,16 +849,34 @@ export class WarrantyVoidSim {
     const m = this.monster;
     const p = this.player;
 
-    // Check composure / involuntary contractor yelp if staring directly at Librarian up close
-    const seeingLib = this.isPointObservedByPlayer(m.x, m.z, 7.0);
+    // Periodic eerie neck-crack head twitches while hunting/patrolling!
+    this.monsterTwitchTimer -= dt;
+    if (this.monsterTwitchTimer <= 0) {
+      this.monsterTwitchTimer = 2.6 + this.rand() * 4.4;
+      if (m.librarianState === 'PATROL' || m.librarianState === 'INVESTIGATE_SPRINT' || m.librarianState === 'CHASE') {
+        m.twitchImpulse = 1.0;
+        m.twitchSign = this.rand() < 0.5 ? -1 : 1;
+        events.push({ type: 'monster_neck_crack', x: m.x, z: m.z });
+      }
+    }
+
+    // Check flashlight sighting shock sting + composure drain up close!
+    const seeingLib = this.isPointObservedByPlayer(m.x, m.z, p.flashlightOn ? 11.5 : 4.5);
     const distToPlayer = Math.hypot(p.x - m.x, p.z - m.z);
-    if (seeingLib && distToPlayer < 6.0) {
-      p.composure = Math.max(0, p.composure - dt * 0.28);
+    if (seeingLib && !m.wasObservedLastFrame && distToPlayer < 11.0 && m.spotCooldown <= 0) {
+      m.spotCooldown = 7.5;
+      events.push({ type: 'monster_spot', x: m.x, z: m.z });
+    }
+    m.observedByPlayer = seeingLib;
+    m.wasObservedLastFrame = seeingLib;
+
+    if (seeingLib && distToPlayer < 6.8) {
+      p.composure = Math.max(0, p.composure - dt * 0.30);
       if (p.composure <= 0 && p.screamCooldown <= 0) {
         p.composure = 1.0;
         p.screamCooldown = 8.0;
         this.stats.screams++;
-        this.stats.lastActionCause = 'Screamed Involuntarily in the Quiet Archive';
+        this.stats.lastActionCause = 'Gasped in Terror Inside the Quiet Archive';
         events.push({ type: 'player_scream', x: p.x, z: p.z });
         this.emitNoise(p.x, p.z, 'involuntary_scream', events);
       }
@@ -851,14 +884,19 @@ export class WarrantyVoidSim {
       p.composure = Math.min(1.0, p.composure + dt * 0.16);
     }
 
-    // Check close-range lantern detection / player catch
-    const closeSight = distToPlayer < 3.4 && hasLineOfSight(m.x, m.z, p.x, p.z, this.colliders);
+    // Close-range predatory detection / chase
+    const closeSight = distToPlayer < 4.2 && hasLineOfSight(m.x, m.z, p.x, p.z, this.colliders);
     if (m.librarianState !== 'DISTRACTED' && m.librarianState !== 'SHUSH' && closeSight) {
+      if (m.librarianState !== 'CHASE') {
+        m.twitchImpulse = 1.0;
+        events.push({ type: 'monster_neck_crack', x: m.x, z: m.z });
+      }
       m.librarianState = 'CHASE';
+      m.lurkPauseTimer = 0;
       m.targetPos = { x: p.x, z: p.z };
       this.repathTimer -= dt;
       if (this.repathTimer <= 0) {
-        this.repathTimer = 0.35;
+        this.repathTimer = 0.28;
         m.path = this.nav.findPath(m.x, m.z, p.x, p.z);
         m.pathIndex = 0;
       }
@@ -902,10 +940,10 @@ export class WarrantyVoidSim {
     if (m.librarianState === 'SHUSH') {
       m.speed = 0;
       m.stateTimer -= dt;
-      m.shushProgress = Math.min(1, 1 - m.stateTimer / 0.9);
+      m.shushProgress = Math.min(1, 1 - m.stateTimer / 0.92);
       if (m.stateTimer <= 0) {
         m.librarianState = 'INVESTIGATE_SPRINT';
-        m.stateTimer = 8.0;
+        m.stateTimer = 8.5;
         m.shushProgress = 0;
       }
       return;
@@ -926,35 +964,79 @@ export class WarrantyVoidSim {
       return;
     }
 
+    const prevX = m.x;
+    const prevZ = m.z;
+    let isSprinting = false;
+
     if (m.librarianState === 'PATROL') {
-      if (m.path.length === 0 || m.pathIndex >= m.path.length) {
-        const wps = this.layout.patrolWaypoints;
-        const wp = wps[m.patrolIndex % wps.length];
-        m.patrolIndex = (m.patrolIndex + 1 + Math.floor(this.rand() * 3)) % wps.length;
-        m.targetPos = { x: wp.x, z: wp.z };
-        m.path = this.nav.findPath(m.x, m.z, wp.x, wp.z);
-        m.pathIndex = 0;
+      // Unsettling corner-lurk pause: occasionally stops motionless listening at intersections!
+      if (m.lurkPauseTimer > 0) {
+        m.lurkPauseTimer -= dt;
+        m.speed = 0;
+        // Slowly cranes head toward the player's general direction while listening in the shadows
+        const targetYaw = Math.atan2(p.x - m.x, p.z - m.z);
+        let diff = targetYaw - m.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        m.yaw += diff * Math.min(1, dt * 1.4);
+      } else {
+        if (m.path.length === 0 || m.pathIndex >= m.path.length) {
+          const wps = this.layout.patrolWaypoints;
+          // Stalking director bias: 60% chance to pick a waypoint within 11m of the player so tension stays electric!
+          const nearWps = wps.filter((w) => {
+            const dp = Math.hypot(w.x - p.x, w.z - p.z);
+            const dm = Math.hypot(w.x - m.x, w.z - m.z);
+            return dp >= 3.5 && dp <= 11.5 && dm >= 3.0;
+          });
+          const wp =
+            nearWps.length > 0 && this.rand() < 0.62
+              ? nearWps[Math.floor(this.rand() * nearWps.length)]
+              : wps[m.patrolIndex % wps.length];
+          m.patrolIndex = (m.patrolIndex + 1 + Math.floor(this.rand() * 3)) % wps.length;
+          m.targetPos = { x: wp.x, z: wp.z };
+          m.path = this.nav.findPath(m.x, m.z, wp.x, wp.z);
+          m.pathIndex = 0;
+          if (this.rand() < 0.35 && distToPlayer > 5.0) {
+            m.lurkPauseTimer = 1.1 + this.rand() * 0.9;
+          }
+        }
+        // Unnatural asymmetric jerky limp-surge cadence (NOT smooth robotic sliding!)
+        const surge = 0.62 + 0.58 * Math.pow(Math.abs(Math.sin(this.time * 2.9)), 1.6);
+        this.advanceMonsterAlongPath(2.45 * surge, dt);
       }
-      this.advanceMonsterAlongPath(2.35, dt);
     } else if (m.librarianState === 'INVESTIGATE_SPRINT') {
+      isSprinting = true;
       m.stateTimer -= dt;
-      const reached = this.advanceMonsterAlongPath(4.95, dt);
+      const surge = 0.85 + 0.25 * Math.abs(Math.sin(this.time * 7.5));
+      const reached = this.advanceMonsterAlongPath(5.15 * surge, dt);
       if (reached || m.stateTimer <= 0) {
         m.librarianState = 'PATROL';
+        m.lurkPauseTimer = 1.2;
         m.path = [];
       }
     } else if (m.librarianState === 'CHASE') {
-      const reached = this.advanceMonsterAlongPath(5.35, dt);
-      if (!closeSight && (reached || distToPlayer > 7.5)) {
+      isSprinting = true;
+      const surge = 0.88 + 0.24 * Math.abs(Math.sin(this.time * 8.5));
+      const reached = this.advanceMonsterAlongPath(5.55 * surge, dt);
+      if (!closeSight && (reached || distToPlayer > 8.5)) {
         m.librarianState = 'PATROL';
         m.path = [];
       }
     }
 
+    // Spatialized ElevenLabs monster footsteps!
+    const moved = Math.hypot(m.x - prevX, m.z - prevZ);
+    this.monsterFootstepDist += moved;
+    const stepSpacing = isSprinting ? 1.15 : 1.55;
+    if (this.monsterFootstepDist >= stepSpacing) {
+      this.monsterFootstepDist = 0;
+      events.push({ type: 'monster_step', x: m.x, z: m.z, sprinting: isSprinting });
+    }
+
     // Check catch!
     const postDist = Math.hypot(p.x - m.x, p.z - m.z);
     if (postDist <= m.catchDist && hasLineOfSight(m.x, m.z, p.x, p.z, this.colliders)) {
-      this.killPlayer(this.stats.lastActionCause, events);
+      this.killPlayer(this.stats.lastActionCause, events, true);
     }
   }
 
@@ -990,31 +1072,30 @@ export class WarrantyVoidSim {
       m.garyState = 'FROZEN_POSE';
       m.speed = 0;
 
-      // Pick a hilarious new frozen pose whenever you catch him!
+      // Snap violently into a deeply unsettling frozen horror pose whenever you catch him!
       if (!m.wasObservedLastFrame) {
         const poseIdx = Math.floor(this.rand() * GARY_POSES.length);
         m.garyPose = GARY_POSES[poseIdx];
-        // Face slightly awkwardly toward the player
         m.yaw = Math.atan2(p.x - m.x, p.z - m.z);
+        events.push({ type: 'monster_neck_crack', x: m.x, z: m.z });
         events.push({ type: 'gary_freeze', x: m.x, z: m.z, label: m.garyPose });
       }
 
       // Staring at Gary drains Composure until involuntary blink!
       const dist = Math.hypot(p.x - m.x, p.z - m.z);
-      const drainRate = dist < 5.0 ? 0.34 : 0.22;
+      const drainRate = dist < 5.0 ? 0.36 : 0.24;
       p.composure = Math.max(0, p.composure - dt * drainRate);
       if (p.composure <= 0) {
-        p.blinkTimer = 0.45;
+        p.blinkTimer = 0.48;
         p.composure = 1.0;
-        this.stats.lastActionCause = "Blinked While Admiring Gary's Jazz Hands";
+        this.stats.lastActionCause = 'Blinked While Gary Was Standing Behind You';
         events.push({ type: 'player_blink' });
       }
     } else {
-      // Unobserved (or player blinking!) -> Gary STALKS rapidly along A* path!
+      // Unobserved (or player blinking!) -> Gary STALKS rapidly with frantic slapping footsteps!
       m.garyState = 'STALK';
       p.composure = Math.min(1.0, p.composure + dt * 0.25);
 
-      // If hold music is active and Gary isn't right next to player, lure him gently toward the phone!
       let goalX = p.x;
       let goalZ = p.z;
       if (this.phoneActiveTimer > 0 && Math.hypot(p.x - m.x, p.z - m.z) > 4.5) {
@@ -1030,28 +1111,34 @@ export class WarrantyVoidSim {
 
       this.repathTimer -= dt;
       if (this.repathTimer <= 0 || m.path.length === 0) {
-        this.repathTimer = 0.28;
+        this.repathTimer = 0.25;
         m.path = this.nav.findPath(m.x, m.z, goalX, goalZ);
         m.pathIndex = 0;
       }
 
       const prevX = m.x;
       const prevZ = m.z;
-      this.advanceMonsterAlongPath(5.4, dt);
+      const stalkSpeed = p.blinkTimer > 0 ? 6.4 : 5.5;
+      this.advanceMonsterAlongPath(stalkSpeed, dt);
 
-      // Subtle polite "excuse me..." whisper when Gary brushes past shelves while sneaking!
       const moved = Math.hypot(m.x - prevX, m.z - prevZ);
+      this.monsterFootstepDist += moved;
+      if (this.monsterFootstepDist >= 1.05) {
+        this.monsterFootstepDist = 0;
+        events.push({ type: 'monster_step', x: m.x, z: m.z, sprinting: true });
+      }
+
       this.monsterStepAccum += moved;
-      if (this.monsterStepAccum > 5.5 && m.politeExcuseTimer <= 0) {
+      if (this.monsterStepAccum > 5.8 && m.politeExcuseTimer <= 0) {
         this.monsterStepAccum = 0;
-        m.politeExcuseTimer = 7.0;
+        m.politeExcuseTimer = 7.5;
         events.push({ type: 'gary_excuse', x: m.x, z: m.z });
       }
 
       // Catch player only while moving unobserved / during blink!
       const d = Math.hypot(p.x - m.x, p.z - m.z);
       if (d <= m.catchDist && hasLineOfSight(m.x, m.z, p.x, p.z, this.colliders)) {
-        this.killPlayer(this.stats.lastActionCause, events);
+        this.killPlayer(this.stats.lastActionCause, events, true);
       }
     }
 
@@ -1117,10 +1204,11 @@ export class WarrantyVoidSim {
     }
   }
 
-  private killPlayer(reason: string, events: SimEvent[]): void {
+  private killPlayer(reason: string, events: SimEvent[], caughtByMonster = true): void {
     if (this.mode !== 'playing') return;
     this.mode = 'dead';
     this.stats.causeOfDeath = reason || 'Failed to Read the Warranty';
+    this.stats.caughtByMonster = caughtByMonster;
     events.push({ type: 'player_caught', label: this.stats.causeOfDeath });
   }
 }

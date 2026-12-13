@@ -1,31 +1,152 @@
 /**
- * 100% Procedural MIT WebAudio Horror + Slapstick Sound Engine for WARRANTY VOID.
- * Zero external copyrighted audio files — every sound is synthesized live:
- *  - Moody sub-bass archive room drone & wooden floorboards creaks
- *  - Accelerating proximity heartbeat ("lub-dub")
- *  - Formant-filtered chilling Librarian "SHHHHHHHH!"
- *  - Squeaky pitch-enveloped rubber chicken squawk on every bounce!
- *  - Festive brass party-horn + punchy pop for Confetti Shotgun!
- *  - Mechanical revolver click + springy "BOING!" for Flag Pistol!
- *  - Harsh metallic contractor slap for Flashlight Smack!
- *  - Tinny lo-fi Bossa Nova / Elevator Hold Music synth loop from Reception Desk Phone!
- *  - Ominous Dud Grenade tick & concussive flashbang boom!
+ * Hybrid ElevenLabs Horror + Procedural Slapstick WebAudio Engine for WARRANTY VOID.
+ * - 19 bespoke ElevenLabs horror sound effects preloaded as ArrayBuffers and decoded
+ *   into WebAudio AudioBuffers with 3D stereo panning, distance attenuation, and a
+ *   dark cavernous archive delay/reverb send bus (zero runtime fetches, zero stalls).
+ * - Procedural slapstick broken-weapon foley (rubber chicken, party-horn shotgun,
+ *   flag pistol spring boing, metallic flashlight smack, elevator hold music) preserved
+ *   for razor-sharp horror-comedy contrast.
  */
+
+const ELEVENLABS_SFX = {
+  ambience: './audio/ambience_archive.mp3',
+  shush1: './audio/librarian_shush_1.mp3',
+  shush2: './audio/librarian_shush_2.mp3',
+  jumpscare: './audio/monster_jumpscare.mp3',
+  breath: './audio/monster_breath_close.mp3',
+  stepStalk: './audio/monster_step_stalk.mp3',
+  stepSprint: './audio/monster_sprint_chase.mp3',
+  spotSting: './audio/horror_sting_spot.mp3',
+  neckCrack: './audio/neck_crack.mp3',
+  woodScratch: './audio/wood_scratch.mp3',
+  creak1: './audio/creak_distant_1.mp3',
+  creak2: './audio/creak_distant_2.mp3',
+  whisperDark: './audio/whisper_dark.mp3',
+  garyExcuse: './audio/gary_excuse_whisper.mp3',
+  heartbeat: './audio/heartbeat_terror.mp3',
+  lightBuzz: './audio/light_flicker_buzz.mp3',
+  shutterGrind: './audio/shutter_grind.mp3',
+  gasp: './audio/player_gasp_terror.mp3',
+  fuseSpark: './audio/fuse_spark_pickup.mp3',
+} as const;
+
+export type SfxKey = keyof typeof ELEVENLABS_SFX;
+
 export class ArchiveAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private reverbInput: GainNode | null = null;
+  private ambienceGain: GainNode | null = null;
+  private heartbeatGain: GainNode | null = null;
+  private breathGain: GainNode | null = null;
+  private breathPanner: StereoPannerNode | null = null;
   private droneGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+
+  private readonly rawBuffers = new Map<SfxKey, ArrayBuffer>();
+  private readonly decodedBuffers = new Map<SfxKey, AudioBuffer>();
+  private preloadPromise: Promise<void> | null = null;
+  private decodingStarted = false;
+
   private muted = false;
   private started = false;
-  private heartbeatAccum = 0;
+  private ambienceStarted = false;
+  private heartbeatStarted = false;
+  private breathStarted = false;
+  private heartbeatFallbackAccum = 0;
+  private dreadTimer = 7.5;
+  private lastSpotStingAt = -10;
   private holdMusicInterval: number | null = null;
   private holdStep = 0;
+
+  /** Pre-fetch all 19 ElevenLabs horror MP3s during startup while the GLB streams. */
+  preloadBuffers(): Promise<void> {
+    if (this.preloadPromise) return this.preloadPromise;
+    const entries = Object.entries(ELEVENLABS_SFX) as Array<[SfxKey, string]>;
+    this.preloadPromise = Promise.all(
+      entries.map(async ([key, url]) => {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return;
+          const ab = await res.arrayBuffer();
+          this.rawBuffers.set(key, ab);
+        } catch {
+          // Offline / headless fallback handled cleanly by procedural backup
+        }
+      }),
+    ).then(() => {
+      if (this.ctx) {
+        void this.decodeAllBuffers();
+      }
+    });
+    return this.preloadPromise;
+  }
+
+  private async decodeAllBuffers(): Promise<void> {
+    if (!this.ctx || this.decodingStarted) return;
+    this.decodingStarted = true;
+    const ctx = this.ctx;
+    const entries = Array.from(this.rawBuffers.entries());
+    await Promise.all(
+      entries.map(async ([key, ab]) => {
+        try {
+          // Clone buffer slice so AudioContext can detach safely
+          const decoded = await ctx.decodeAudioData(ab.slice(0));
+          this.decodedBuffers.set(key, decoded);
+        } catch {
+          // Ignore malformed audio in headless environments
+        }
+      }),
+    );
+    this.startLoopingBeds();
+  }
+
+  private startLoopingBeds(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const ctx = this.ctx;
+
+    const ambBuf = this.decodedBuffers.get('ambience');
+    if (ambBuf && !this.ambienceStarted && this.ambienceGain) {
+      this.ambienceStarted = true;
+      const src = ctx.createBufferSource();
+      src.buffer = ambBuf;
+      src.loop = true;
+      src.connect(this.ambienceGain);
+      src.start();
+    }
+
+    const hbBuf = this.decodedBuffers.get('heartbeat');
+    if (hbBuf && !this.heartbeatStarted && this.heartbeatGain) {
+      this.heartbeatStarted = true;
+      const src = ctx.createBufferSource();
+      src.buffer = hbBuf;
+      src.loop = true;
+      src.connect(this.heartbeatGain);
+      src.start();
+    }
+
+    const brBuf = this.decodedBuffers.get('breath');
+    if (brBuf && !this.breathStarted && this.breathGain && this.breathPanner) {
+      this.breathStarted = true;
+      const src = ctx.createBufferSource();
+      src.buffer = brBuf;
+      src.loop = true;
+      src.connect(this.breathGain);
+      this.breathGain.connect(this.breathPanner);
+      this.breathPanner.connect(this.masterGain);
+      src.start();
+    }
+  }
 
   ensureStarted(): void {
     if (this.started && this.ctx) {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
+      }
+      if (!this.decodingStarted && this.rawBuffers.size > 0) {
+        void this.decodeAllBuffers();
+      } else {
+        this.startLoopingBeds();
       }
       return;
     }
@@ -34,12 +155,68 @@ export class ArchiveAudioEngine {
 
     const ctx = new AudioCtx();
     this.ctx = ctx;
+
+    // Master compressor keeps loud jumpscares punchy & terrifying without harsh digital clipping
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -10;
+    comp.knee.value = 14;
+    comp.ratio.value = 6;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.14;
+    comp.connect(ctx.destination);
+
     const master = ctx.createGain();
-    master.gain.value = this.muted ? 0 : 0.72;
-    master.connect(ctx.destination);
+    master.gain.value = this.muted ? 0 : 0.85;
+    master.connect(comp);
     this.masterGain = master;
 
-    // Pre-generate 2s white noise buffer for shush, confetti pop, footsteps & blast
+    // Dark cavernous archive feedback-delay hall reverb bus!
+    const revIn = ctx.createGain();
+    revIn.gain.value = 0.34;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2350;
+    const d1 = ctx.createDelay(0.6);
+    d1.delayTime.value = 0.135;
+    const d2 = ctx.createDelay(0.6);
+    d2.delayTime.value = 0.225;
+    const fb1 = ctx.createGain();
+    fb1.gain.value = 0.38;
+    const fb2 = ctx.createGain();
+    fb2.gain.value = 0.34;
+    const panL = ctx.createStereoPanner();
+    panL.pan.value = -0.65;
+    const panR = ctx.createStereoPanner();
+    panR.pan.value = 0.65;
+
+    revIn.connect(lp);
+    lp.connect(d1);
+    lp.connect(d2);
+    d1.connect(fb1);
+    fb1.connect(d2);
+    d2.connect(fb2);
+    fb2.connect(d1);
+    d1.connect(panL);
+    d2.connect(panR);
+    panL.connect(master);
+    panR.connect(master);
+    this.reverbInput = revIn;
+
+    // Dedicated continuous horror beds (ElevenLabs loops fade in seamlessly once decoded!)
+    this.ambienceGain = ctx.createGain();
+    this.ambienceGain.gain.value = 0.42;
+    this.ambienceGain.connect(master);
+
+    this.heartbeatGain = ctx.createGain();
+    this.heartbeatGain.gain.value = 0.0001;
+    this.heartbeatGain.connect(master);
+
+    this.breathGain = ctx.createGain();
+    this.breathGain.gain.value = 0.0001;
+    this.breathPanner = ctx.createStereoPanner();
+    this.breathPanner.pan.value = 0;
+
+    // Pre-generate 2s white noise buffer for procedural backups & broken weapons
     const sr = ctx.sampleRate;
     const buf = ctx.createBuffer(1, sr * 2, sr);
     const data = buf.getChannelData(0);
@@ -48,17 +225,17 @@ export class ArchiveAudioEngine {
     }
     this.noiseBuffer = buf;
 
-    // Subtle atmospheric archive sub-bass room tone (54 Hz + 81 Hz filtered hum)
+    // Deep sub-bass dread rumble bed (38 Hz + 57 Hz subtle subterranean tension)
     const droneGain = ctx.createGain();
-    droneGain.gain.value = 0.055;
-    const lpf = ctx.createBiquadFilter();
-    lpf.type = 'lowpass';
-    lpf.frequency.value = 140;
-    droneGain.connect(lpf);
-    lpf.connect(master);
+    droneGain.gain.value = 0.04;
+    const droneLp = ctx.createBiquadFilter();
+    droneLp.type = 'lowpass';
+    droneLp.frequency.value = 115;
+    droneGain.connect(droneLp);
+    droneLp.connect(master);
     this.droneGain = droneGain;
 
-    for (const freq of [52, 78.5]) {
+    for (const freq of [38, 57.2]) {
       const osc = ctx.createOscillator();
       osc.type = 'triangle';
       osc.frequency.value = freq;
@@ -67,12 +244,13 @@ export class ArchiveAudioEngine {
     }
 
     this.started = true;
+    void this.decodeAllBuffers();
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.72, this.ctx.currentTime, 0.03);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.85, this.ctx.currentTime, 0.03);
     }
   }
 
@@ -86,36 +264,145 @@ export class ArchiveAudioEngine {
   }
 
   private panFromRel(relX: number, dist: number): { pan: number; atten: number } {
-    const pan = Math.max(-0.9, Math.min(0.9, relX / Math.max(2.0, dist)));
-    const atten = Math.max(0.06, 1.0 / (1.0 + dist * dist * 0.045));
+    const pan = Math.max(-0.92, Math.min(0.92, relX / Math.max(1.8, dist)));
+    const atten = Math.max(0.08, 1.0 / (1.0 + dist * dist * 0.032));
     return { pan, atten };
   }
 
-  updateAmbient(dt: number, danger: number, monsterDist: number): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+  private playSample(
+    key: SfxKey,
+    opts: {
+      volume?: number;
+      rate?: number;
+      pan?: number;
+      reverbSend?: number;
+      offset?: number;
+      duration?: number;
+      lowpassHz?: number;
+    } = {},
+  ): boolean {
+    if (!this.ctx || !this.masterGain || this.muted) return false;
+    const buf = this.decodedBuffers.get(key);
+    if (!buf) return false;
 
-    if (this.droneGain) {
-      this.droneGain.gain.setTargetAtTime(0.045 + danger * 0.075, this.ctx.currentTime, 0.15);
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = opts.rate ?? 1.0;
+
+    let lastNode: AudioNode = src;
+    if (opts.lowpassHz && opts.lowpassHz < 18000) {
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = opts.lowpassHz;
+      lastNode.connect(lp);
+      lastNode = lp;
     }
 
-    // Accelerating proximity heartbeat ("lub-dub") when monster is within 10m!
-    if (monsterDist < 10.5) {
-      const intensity = Math.max(0, Math.min(1, 1 - (monsterDist - 1.5) / 9.0));
-      const period = 0.92 - intensity * 0.54; // 65 BPM -> 158 BPM
-      this.heartbeatAccum += dt;
-      if (this.heartbeatAccum >= period) {
-        this.heartbeatAccum = 0;
-        this.playHeartbeat(0.08 + intensity * 0.28);
+    const gain = this.ctx.createGain();
+    gain.gain.value = opts.volume ?? 0.7;
+    lastNode.connect(gain);
+
+    if (opts.pan !== undefined) {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.value = Math.max(-0.95, Math.min(0.95, opts.pan));
+      gain.connect(panner);
+      panner.connect(this.masterGain);
+      if (this.reverbInput && (opts.reverbSend ?? 0) > 0.01) {
+        const rs = this.ctx.createGain();
+        rs.gain.value = opts.reverbSend!;
+        panner.connect(rs);
+        rs.connect(this.reverbInput);
       }
     } else {
-      this.heartbeatAccum = 0;
+      gain.connect(this.masterGain);
+      if (this.reverbInput && (opts.reverbSend ?? 0) > 0.01) {
+        const rs = this.ctx.createGain();
+        rs.gain.value = opts.reverbSend!;
+        gain.connect(rs);
+        rs.connect(this.reverbInput);
+      }
+    }
+
+    const offset = opts.offset ?? 0;
+    if (opts.duration !== undefined) {
+      src.start(now, offset, opts.duration);
+    } else {
+      src.start(now, offset);
+    }
+    return true;
+  }
+
+  /**
+   * Drives live spatialized horror beds:
+   * - Dark haunted archive room ambience (swells with dread)
+   * - ElevenLabs heartbeat pounding as monster closes within 11m
+   * - ElevenLabs wet guttural breathing panned to the monster when within 6.8m!
+   * - Psychological dread director (distant wood scratches, creaks, whispers in the shadows)
+   */
+  updateAmbient(
+    dt: number,
+    danger: number,
+    monsterDist: number,
+    monsterRelX = 0,
+    isPlaying = false,
+  ): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    if (this.droneGain) {
+      this.droneGain.gain.setTargetAtTime(0.032 + danger * 0.11, now, 0.14);
+    }
+    if (this.ambienceGain) {
+      this.ambienceGain.gain.setTargetAtTime(isPlaying ? 0.38 + danger * 0.22 : 0.24, now, 0.25);
+    }
+
+    // Proximity ElevenLabs panicked heartbeat loop!
+    const hbIntensity = isPlaying && monsterDist < 11.5 ? Math.max(0, Math.min(1, 1 - (monsterDist - 1.5) / 10.0)) : 0;
+    if (this.heartbeatGain && this.heartbeatStarted) {
+      this.heartbeatGain.gain.setTargetAtTime(hbIntensity > 0.02 ? 0.08 + hbIntensity * 0.68 : 0.0001, now, 0.12);
+    } else if (hbIntensity > 0.02) {
+      // Fallback procedural heartbeat if buffer hasn't decoded yet
+      const period = 0.88 - hbIntensity * 0.50;
+      this.heartbeatFallbackAccum += dt;
+      if (this.heartbeatFallbackAccum >= period) {
+        this.heartbeatFallbackAccum = 0;
+        this.playHeartbeatFallback(0.10 + hbIntensity * 0.28);
+      }
+    }
+
+    // Proximity wet ragged monster breathing right behind your neck!
+    if (this.breathGain && this.breathPanner && this.breathStarted) {
+      const brIntensity = isPlaying && monsterDist < 7.2 ? Math.max(0, Math.min(1, 1 - (monsterDist - 1.2) / 6.0)) : 0;
+      const pan = Math.max(-0.92, Math.min(0.92, monsterRelX / Math.max(1.5, monsterDist)));
+      this.breathPanner.pan.setTargetAtTime(pan, now, 0.08);
+      this.breathGain.gain.setTargetAtTime(brIntensity > 0.02 ? brIntensity * brIntensity * 0.65 : 0.0001, now, 0.14);
+    }
+
+    // Psychological Horror Ambience Director — eerie distant foley in the dark stacks!
+    if (isPlaying) {
+      this.dreadTimer -= dt;
+      if (this.dreadTimer <= 0) {
+        this.dreadTimer = 7.5 + Math.random() * 9.5;
+        const roll = Math.random();
+        const pan = (Math.random() > 0.5 ? 1 : -1) * (0.35 + Math.random() * 0.55);
+        if (roll < 0.34) {
+          this.playSample('creak1', { volume: 0.26 + Math.random() * 0.14, pan, rate: 0.88 + Math.random() * 0.2, reverbSend: 0.65, lowpassHz: 3800 });
+        } else if (roll < 0.60) {
+          this.playSample('creak2', { volume: 0.24 + Math.random() * 0.14, pan, rate: 0.86 + Math.random() * 0.2, reverbSend: 0.72, lowpassHz: 3200 });
+        } else if (roll < 0.82) {
+          this.playSample('woodScratch', { volume: 0.24 + Math.random() * 0.12, pan, rate: 0.90 + Math.random() * 0.18, reverbSend: 0.58, lowpassHz: 4800 });
+        } else {
+          this.playSample('whisperDark', { volume: 0.22 + Math.random() * 0.14, pan, rate: 0.85 + Math.random() * 0.16, reverbSend: 0.75, lowpassHz: 4200 });
+        }
+      }
     }
   }
 
-  private playHeartbeat(vol: number): void {
+  private playHeartbeatFallback(vol: number): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
-    for (const [offset, f0, f1, v] of [[0, 68, 36, vol], [0.16, 58, 30, vol * 0.72]]) {
+    for (const [offset, f0, f1, v] of [[0, 68, 34, vol], [0.15, 56, 28, vol * 0.72]]) {
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       osc.type = 'sine';
@@ -131,6 +418,148 @@ export class ArchiveAudioEngine {
     }
   }
 
+  // ==================== ELEVENLABS HORROR EVENTS ====================
+
+  playLibrarianShush(relX: number, dist: number): void {
+    const { pan, atten } = this.panFromRel(relX, dist);
+    const key: SfxKey = Math.random() < 0.5 ? 'shush1' : 'shush2';
+    const vol = Math.min(1.0, 0.92 * Math.max(0.32, atten));
+    const lp = dist > 9 ? 4600 : 16000;
+    if (this.playSample(key, { volume: vol, pan, rate: 0.94 + Math.random() * 0.12, reverbSend: 0.65, lowpassHz: lp })) {
+      return;
+    }
+    // Procedural fallback if audio not decoded yet
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp1 = this.ctx.createBiquadFilter();
+    bp1.type = 'bandpass';
+    bp1.frequency.setValueAtTime(2650, now);
+    bp1.frequency.linearRampToValueAtTime(2100, now + 0.82);
+    bp1.Q.value = 3.8;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(vol * 0.7, now + 0.07);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.88);
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.value = pan;
+    src.connect(bp1);
+    bp1.connect(g);
+    g.connect(panner);
+    panner.connect(this.masterGain);
+    src.start(now, 0, 0.92);
+  }
+
+  playMonsterStep(relX: number, dist: number, sprinting: boolean): void {
+    if (dist > 17) return;
+    const { pan, atten } = this.panFromRel(relX, dist);
+    const key: SfxKey = sprinting ? 'stepSprint' : 'stepStalk';
+    const dur = sprinting ? 0.42 : 0.52;
+    const offset = Math.random() * (sprinting ? 1.4 : 0.7);
+    const vol = Math.min(0.95, (sprinting ? 0.82 : 0.52) * Math.max(0.14, atten));
+    const lp = Math.max(900, 12000 - dist * 550);
+    this.playSample(key, {
+      volume: vol,
+      pan,
+      rate: sprinting ? 1.0 + Math.random() * 0.16 : 0.86 + Math.random() * 0.16,
+      reverbSend: 0.48,
+      offset,
+      duration: dur,
+      lowpassHz: lp,
+    });
+  }
+
+  playNeckCrack(relX: number, dist: number): void {
+    if (dist > 14) return;
+    const { pan, atten } = this.panFromRel(relX, dist);
+    this.playSample('neckCrack', {
+      volume: Math.min(0.88, 0.78 * Math.max(0.18, atten)),
+      pan,
+      rate: 0.90 + Math.random() * 0.2,
+      reverbSend: 0.42,
+    });
+  }
+
+  playHorrorSpotSting(dist: number, simTime: number): void {
+    if (simTime - this.lastSpotStingAt < 5.0) return;
+    this.lastSpotStingAt = simTime;
+    const vol = Math.min(0.92, 0.34 + 0.65 / Math.max(1.0, dist * 0.22));
+    if (this.playSample('spotSting', { volume: vol, rate: 0.96 + Math.random() * 0.08, reverbSend: 0.45 })) {
+      return;
+    }
+    this.playGaryFreezeSting(dist);
+  }
+
+  playJumpscare(): void {
+    if (this.playSample('jumpscare', { volume: 1.0, rate: 0.98, reverbSend: 0.35 })) {
+      // Also stack a visceral sub-bass punch right under the ElevenLabs shriek!
+      if (this.ctx && this.masterGain) {
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(92, now);
+        osc.frequency.exponentialRampToValueAtTime(26, now + 0.55);
+        g.gain.setValueAtTime(0.85, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.65);
+      }
+      return;
+    }
+    this.playGrenadeBlast();
+  }
+
+  playGaryExcuseWhisper(relX: number, dist: number): void {
+    const { pan, atten } = this.panFromRel(relX, dist);
+    this.playSample('garyExcuse', {
+      volume: Math.min(0.85, 0.72 * Math.max(0.22, atten)),
+      pan,
+      rate: 0.92 + Math.random() * 0.12,
+      reverbSend: 0.65,
+    });
+  }
+
+  playLightFlickerBuzz(relX = 0, dist = 2): void {
+    const { pan, atten } = this.panFromRel(relX, dist);
+    this.playSample('lightBuzz', {
+      volume: Math.min(0.62, 0.52 * Math.max(0.2, atten)),
+      pan,
+      rate: 0.94 + Math.random() * 0.12,
+      reverbSend: 0.25,
+    });
+  }
+
+  playGaryFreezeSting(dist: number): void {
+    const vol = Math.min(0.82, 0.25 + 0.55 / Math.max(1.0, dist * 0.24));
+    if (this.playSample('spotSting', { volume: vol, rate: 1.04 + Math.random() * 0.1, reverbSend: 0.4, duration: 1.4 })) {
+      return;
+    }
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    for (const f of [220, 233.08, 466.16]) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.value = f;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 900;
+      g.gain.setValueAtTime(vol * 0.25, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.35);
+    }
+  }
+
+  // ==================== PLAYER & BROKEN CONTRACTOR GEAR FOLEY ====================
+
   playFootstep(sprinting: boolean): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
@@ -139,24 +568,23 @@ export class ArchiveAudioEngine {
 
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = sprinting ? 290 + Math.random() * 80 : 185 + Math.random() * 55;
-    bp.Q.value = 1.8;
+    bp.frequency.value = sprinting ? 260 + Math.random() * 75 : 175 + Math.random() * 45;
+    bp.Q.value = 1.9;
 
     const g = this.ctx.createGain();
-    const vol = sprinting ? 0.24 : 0.10;
+    const vol = sprinting ? 0.25 : 0.11;
     g.gain.setValueAtTime(vol, now);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
 
     src.connect(bp);
     bp.connect(g);
     g.connect(this.masterGain);
-    src.start(now, Math.random() * 1.2, 0.10);
+    src.start(now, Math.random() * 1.2, 0.11);
   }
 
   playFlashlightSmack(): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
-    // Harsh metallic slap + hollow plastic rattle!
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const hp = this.ctx.createBiquadFilter();
@@ -164,11 +592,12 @@ export class ArchiveAudioEngine {
     hp.frequency.value = 1450;
     hp.Q.value = 1.2;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.55, now);
+    g.gain.setValueAtTime(0.62, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
     src.connect(hp);
     hp.connect(g);
     g.connect(this.masterGain);
+    if (this.reverbInput) g.connect(this.reverbInput);
     src.start(now, 0, 0.12);
 
     const osc = this.ctx.createOscillator();
@@ -176,7 +605,7 @@ export class ArchiveAudioEngine {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(340, now);
     osc.frequency.exponentialRampToValueAtTime(92, now + 0.08);
-    og.gain.setValueAtTime(0.45, now);
+    og.gain.setValueAtTime(0.48, now);
     og.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
     osc.connect(og);
     og.connect(this.masterGain);
@@ -185,6 +614,9 @@ export class ArchiveAudioEngine {
   }
 
   playFlashlightDie(): void {
+    if (this.playSample('lightBuzz', { volume: 0.68, rate: 0.92, reverbSend: 0.2 })) {
+      return;
+    }
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -192,7 +624,7 @@ export class ArchiveAudioEngine {
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(420, now);
     osc.frequency.exponentialRampToValueAtTime(75, now + 0.24);
-    g.gain.setValueAtTime(0.14, now);
+    g.gain.setValueAtTime(0.16, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
     osc.connect(g);
     g.connect(this.masterGain);
@@ -203,7 +635,6 @@ export class ArchiveAudioEngine {
   playFlagPistol(pop: boolean): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
-    // Crisp metallic click
     const click = this.ctx.createOscillator();
     const cg = this.ctx.createGain();
     click.type = 'square';
@@ -213,11 +644,11 @@ export class ArchiveAudioEngine {
     cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
     click.connect(cg);
     cg.connect(this.masterGain);
+    if (this.reverbInput) cg.connect(this.reverbInput);
     click.start(now);
     click.stop(now + 0.045);
 
     if (pop) {
-      // Comedic bouncy spring BOING!
       const sp = this.ctx.createOscillator();
       const sg = this.ctx.createGain();
       sp.type = 'sine';
@@ -237,7 +668,6 @@ export class ArchiveAudioEngine {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
-    // Punchy festive POP!
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const bp = this.ctx.createBiquadFilter();
@@ -250,9 +680,9 @@ export class ArchiveAudioEngine {
     src.connect(bp);
     bp.connect(ng);
     ng.connect(this.masterGain);
+    if (this.reverbInput) ng.connect(this.reverbInput);
     src.start(now, 0, 0.22);
 
-    // Classic pathetic celebratory party-horn "PFFFRRRT-TOOOOT!"
     const horn = this.ctx.createOscillator();
     const horn2 = this.ctx.createOscillator();
     const hg = this.ctx.createGain();
@@ -263,10 +693,10 @@ export class ArchiveAudioEngine {
 
     horn.type = 'sawtooth';
     horn2.type = 'square';
-    horn.frequency.setValueAtTime(392, now + 0.04); // G4
-    horn.frequency.linearRampToValueAtTime(440, now + 0.18); // A4
+    horn.frequency.setValueAtTime(392, now + 0.04);
+    horn.frequency.linearRampToValueAtTime(440, now + 0.18);
     horn.frequency.linearRampToValueAtTime(375, now + 0.44);
-    horn2.frequency.setValueAtTime(587, now + 0.04); // D5
+    horn2.frequency.setValueAtTime(587, now + 0.04);
     horn2.frequency.linearRampToValueAtTime(620, now + 0.20);
 
     hg.gain.setValueAtTime(0.0001, now + 0.03);
@@ -305,76 +735,16 @@ export class ArchiveAudioEngine {
     filt.Q.value = 4.5;
 
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.45 * atten, now + 0.025);
+    g.gain.linearRampToValueAtTime(0.48 * atten, now + 0.025);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.30);
 
     osc.connect(filt);
     filt.connect(g);
     g.connect(panner);
     panner.connect(this.masterGain);
+    if (this.reverbInput) panner.connect(this.reverbInput);
     osc.start(now);
     osc.stop(now + 0.32);
-  }
-
-  playLibrarianShush(relX: number, dist: number): void {
-    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-    const { pan, atten } = this.panFromRel(relX, dist);
-
-    // Chilling formant-filtered white noise "SHHHHHHHHHH!"
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-
-    const bp1 = this.ctx.createBiquadFilter();
-    bp1.type = 'bandpass';
-    bp1.frequency.setValueAtTime(2750, now);
-    bp1.frequency.linearRampToValueAtTime(2250, now + 0.82);
-    bp1.Q.value = 3.6;
-
-    const bp2 = this.ctx.createBiquadFilter();
-    bp2.type = 'peaking';
-    bp2.frequency.value = 4200;
-    bp2.gain.value = 8;
-
-    const g = this.ctx.createGain();
-    const vol = Math.min(0.85, 0.75 * Math.max(0.28, atten));
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(vol, now + 0.07);
-    g.gain.setValueAtTime(vol * 0.88, now + 0.45);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.88);
-
-    const panner = this.ctx.createStereoPanner();
-    panner.pan.value = pan;
-
-    src.connect(bp1);
-    bp1.connect(bp2);
-    bp2.connect(g);
-    g.connect(panner);
-    panner.connect(this.masterGain);
-    src.start(now, 0, 0.92);
-  }
-
-  playGaryFreezeSting(dist: number): void {
-    if (!this.ctx || !this.masterGain) return;
-    const now = this.ctx.currentTime;
-    const vol = Math.min(0.32, 0.08 + 0.25 / Math.max(1, dist * 0.25));
-    // Tense discordant string stinger!
-    for (const f of [220, 233.08, 466.16]) {
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.value = f;
-      const lp = this.ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 900;
-      g.gain.setValueAtTime(vol * 0.35, now);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
-      osc.connect(lp);
-      lp.connect(g);
-      g.connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + 0.35);
-    }
   }
 
   playGrenadeClink(relX: number, dist: number): void {
@@ -419,7 +789,6 @@ export class ArchiveAudioEngine {
   playGrenadeBlast(): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
-    // Huge concussive bass thump + flashbang tinnitus ring!
     const osc = this.ctx.createOscillator();
     const og = this.ctx.createGain();
     osc.type = 'sine';
@@ -444,29 +813,37 @@ export class ArchiveAudioEngine {
     src.connect(lp);
     lp.connect(ng);
     ng.connect(this.masterGain);
+    if (this.reverbInput) ng.connect(this.reverbInput);
     src.start(now, 0, 1.0);
   }
 
   playFuseChime(install: boolean): void {
+    // Tactile ElevenLabs heavy ceramic electrical snap & crackle (zero cheerful Mario chime!)
+    if (this.playSample('fuseSpark', { volume: install ? 0.78 : 0.62, rate: install ? 0.88 : 1.08, reverbSend: 0.25 })) {
+      return;
+    }
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
-    const notes = install ? [330, 440, 659.25] : [523.25, 659.25];
+    const notes = install ? [220, 330] : [392];
     notes.forEach((freq, i) => {
       const osc = this.ctx!.createOscillator();
       const g = this.ctx!.createGain();
       osc.type = 'triangle';
       osc.frequency.value = freq;
-      const t0 = now + i * 0.075;
-      g.gain.setValueAtTime(0.24, t0);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
+      const t0 = now + i * 0.08;
+      g.gain.setValueAtTime(0.18, t0);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
       osc.connect(g);
       g.connect(this.masterGain!);
       osc.start(t0);
-      osc.stop(t0 + 0.26);
+      osc.stop(t0 + 0.20);
     });
   }
 
   playShutterOpen(): void {
+    if (this.playSample('shutterGrind', { volume: 0.85, rate: 0.95, reverbSend: 0.45 })) {
+      return;
+    }
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
@@ -485,6 +862,9 @@ export class ArchiveAudioEngine {
   }
 
   playScream(): void {
+    if (this.playSample('gasp', { volume: 0.85, rate: 1.0, reverbSend: 0.35 })) {
+      return;
+    }
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -504,7 +884,6 @@ export class ArchiveAudioEngine {
   startHoldMusic(getPhoneRel: () => { relX: number; dist: number }): void {
     this.stopHoldMusic();
     this.holdStep = 0;
-    // Cheesy tinny lo-fi Bossa Nova / Elevator Hold-Music melody!
     const melody = [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880.0, 698.46, 523.25, 659.25, 783.99, 987.77, 880.0, 783.99, 659.25, 587.33];
     this.holdMusicInterval = window.setInterval(() => {
       if (!this.ctx || !this.masterGain || this.muted) return;
@@ -515,7 +894,6 @@ export class ArchiveAudioEngine {
       this.holdStep++;
 
       const osc = this.ctx.createOscillator();
-      // Telephone bandpass filter (300Hz..2600Hz) for hilarious tinny speakerphone vibe!
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
       bp.frequency.value = 1250;
@@ -535,6 +913,7 @@ export class ArchiveAudioEngine {
       bp.connect(g);
       g.connect(panner);
       panner.connect(this.masterGain);
+      if (this.reverbInput) panner.connect(this.reverbInput);
       osc.start(now);
       osc.stop(now + 0.34);
     }, 340);

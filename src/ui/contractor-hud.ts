@@ -71,6 +71,9 @@ export class ContractorHud {
   private captionTimer = 0;
   private toastTimer = 0;
   private lastModeRendered = '';
+  private lastPipsKey = '';
+  private lastPromptText = '';
+  private lastWeaponRendered: WeaponId | '' = '';
 
   constructor(container: HTMLElement, private readonly cb: HudCallbacks) {
     this.root = document.createElement('div');
@@ -274,7 +277,7 @@ export class ContractorHud {
     this.toastTimer = duration;
   }
 
-  update(sim: WarrantyVoidSim, prompt: InteractPrompt | null, dt: number): void {
+  update(sim: WarrantyVoidSim, prompt: InteractPrompt | null, dt: number, jumpscareActive = false): void {
     if (this.captionTimer > 0) {
       this.captionTimer -= dt;
       if (this.captionTimer <= 0) this.captionEl.classList.add('hidden');
@@ -285,76 +288,91 @@ export class ContractorHud {
     }
 
     const mode = sim.mode;
-    this.hudEl.classList.toggle('hidden', mode !== 'playing');
+    const hideAllForScare = jumpscareActive;
+    this.hudEl.classList.toggle('hidden', hideAllForScare || mode !== 'playing');
     this.titleOverlay.classList.toggle('hidden', mode !== 'title');
     this.pauseOverlay.classList.toggle('hidden', mode !== 'paused');
 
-    if (mode === 'dead' || mode === 'won') {
+    if ((mode === 'dead' || mode === 'won') && !hideAllForScare) {
       if (this.lastModeRendered !== mode) {
         this.renderEndScreen(sim);
       }
       this.endOverlay.classList.remove('hidden');
+      this.lastModeRendered = mode;
     } else {
       this.endOverlay.classList.add('hidden');
+      if (!hideAllForScare) {
+        this.lastModeRendered = mode;
+      }
     }
-    this.lastModeRendered = mode;
 
-    if (mode !== 'playing') return;
+    if (mode !== 'playing' || hideAllForScare) return;
 
-    // 1. Fuses & Score Ticket
+    // 1. Fuses & Score Ticket (diffed so ZERO DOM thrashing at 60fps!)
     const inst = sim.stats.fusesInstalled;
     const held = sim.player.fusesHeld;
-    this.shiftLabelEl.textContent = sim.monsterKind === 'librarian' ? 'THE LIBRARIAN' : 'GARY (WALKER)';
-    this.fuseTextEl.textContent = held > 0 ? `FUSES ${inst}/5 (+${held} HELD)` : `FUSES ${inst} / 5`;
-    this.scoreTextEl.textContent = `${sim.stats.score.toLocaleString()} PTS`;
+    const pipsKey = `${inst}:${held}:${sim.shutterOpen ? 1 : 0}:${sim.stats.score}:${sim.monsterKind}`;
+    if (pipsKey !== this.lastPipsKey) {
+      this.lastPipsKey = pipsKey;
+      this.shiftLabelEl.textContent = sim.monsterKind === 'librarian' ? 'THE LIBRARIAN' : 'GARY (WALKER)';
+      this.fuseTextEl.textContent = held > 0 ? `FUSES ${inst}/5 (+${held} HELD)` : `FUSES ${inst} / 5`;
+      this.scoreTextEl.textContent = `${sim.stats.score.toLocaleString()} PTS`;
 
-    let pipsHtml = '';
-    for (let i = 0; i < 5; i++) {
-      const cls = i < inst ? 'installed' : i < inst + held ? 'held' : '';
-      pipsHtml += `<div class="wv-pip ${cls}"></div>`;
+      let pipsHtml = '';
+      for (let i = 0; i < 5; i++) {
+        const cls = i < inst ? 'installed' : i < inst + held ? 'held' : '';
+        pipsHtml += `<div class="wv-pip ${cls}"></div>`;
+      }
+      this.fusePipsEl.innerHTML = pipsHtml;
+
+      if (sim.shutterOpen) {
+        this.objectiveHintEl.textContent = 'SHUTTER RISING — GET OUT THROUGH THE SOUTH EXIT!';
+        this.objectiveHintEl.style.color = '#146e38';
+      } else if (held > 0) {
+        this.objectiveHintEl.textContent = `Slot ${held} fuse${held > 1 ? 's' : ''} into the South Exit Breaker Panel`;
+        this.objectiveHintEl.style.color = '#8a4c00';
+      } else {
+        this.objectiveHintEl.textContent = `Find ${5 - inst} ceramic fuse${5 - inst === 1 ? '' : 's'} in the dark Archive`;
+        this.objectiveHintEl.style.color = '#821818';
+      }
     }
-    this.fusePipsEl.innerHTML = pipsHtml;
 
-    if (sim.shutterOpen) {
-      this.objectiveHintEl.textContent = 'EXIT SHUTTER OPEN! Run to the South Foyer Exit!';
-      this.objectiveHintEl.style.color = '#146e38';
-    } else if (held > 0) {
-      this.objectiveHintEl.textContent = `Return to South Exit Breaker Panel to slot ${held} fuse${held > 1 ? 's' : ''}!`;
-      this.objectiveHintEl.style.color = '#945700';
-    } else {
-      this.objectiveHintEl.textContent = `Locate ${5 - inst} more glowing ceramic fuse${5 - inst === 1 ? '' : 's'} in the Archive`;
-      this.objectiveHintEl.style.color = '#8f1d1d';
-    }
-
-    // 2. Diegetic Interaction Prompt
-    if (prompt) {
-      this.interactEl.textContent = prompt.label;
-      this.interactEl.classList.remove('hidden');
-    } else {
-      this.interactEl.classList.add('hidden');
+    // 2. Diegetic Interaction Prompt (diffed!)
+    const nextPrompt = prompt ? prompt.label : '';
+    if (nextPrompt !== this.lastPromptText) {
+      this.lastPromptText = nextPrompt;
+      if (nextPrompt) {
+        this.interactEl.textContent = nextPrompt;
+        this.interactEl.classList.remove('hidden');
+      } else {
+        this.interactEl.classList.add('hidden');
+      }
     }
 
     // 3. Battery & Composure Gauges
     const batPct = Math.round((sim.player.flashlightBattery / sim.player.flashlightMaxBattery) * 100);
     this.batteryPctEl.textContent = sim.player.flashlightOn ? `${batPct}%` : 'DEAD';
     this.batteryFillEl.style.width = `${batPct}%`;
-    const critical = !sim.player.flashlightOn || sim.player.flashlightBattery <= 3.5;
+    const critical = !sim.player.flashlightOn || sim.player.flashlightBattery <= 4.0;
     this.batteryFillEl.classList.toggle('critical', critical);
     this.smackAlertEl.classList.toggle('hidden', !critical);
 
-    this.composureLabelEl.textContent = sim.monsterKind === 'gary' ? 'EYE BLINK METER' : 'COMPOSURE';
+    this.composureLabelEl.textContent = sim.monsterKind === 'gary' ? 'EYE BLINK METER' : 'NERVE';
     const compPct = Math.round(sim.player.composure * 100);
     this.composurePctEl.textContent = `${compPct}%`;
     this.composureFillEl.style.width = `${compPct}%`;
 
     // 4. Equipped Weapon Card
     const w = sim.player.equippedWeapon;
-    for (const [id, el] of Object.entries(this.slotEls) as Array<[WeaponId, HTMLDivElement]>) {
-      el.classList.toggle('active', id === w);
+    if (w !== this.lastWeaponRendered) {
+      this.lastWeaponRendered = w;
+      for (const [id, el] of Object.entries(this.slotEls) as Array<[WeaponId, HTMLDivElement]>) {
+        el.classList.toggle('active', id === w);
+      }
+      const meta = WEAPON_META[w];
+      this.weaponNameEl.textContent = meta.name;
+      this.weaponTagEl.textContent = meta.tag;
     }
-    const meta = WEAPON_META[w];
-    this.weaponNameEl.textContent = meta.name;
-    this.weaponTagEl.textContent = meta.tag;
     if (w === 'flag_pistol') {
       this.weaponExtraEl.textContent = sim.player.flagExtended ? 'WIND BACK IN' : 'LOADED?';
     } else if (w === 'confetti_shotgun') {

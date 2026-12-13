@@ -81,6 +81,10 @@ export interface MonsterSimState {
   wasObservedLastFrame: boolean;
   politeExcuseTimer: number;
   catchDist: number;
+  lurkPauseTimer: number;
+  twitchImpulse: number; // 0..1 violent head-snap impulse decaying
+  twitchSign: number; // -1 or +1
+  spotCooldown: number;
 }
 
 export interface ProjectileBody {
@@ -167,6 +171,7 @@ export interface GameStats {
   screams: number;
   lastActionCause: string;
   causeOfDeath: string;
+  caughtByMonster: boolean;
 }
 
 export interface SimEvent {
@@ -175,6 +180,9 @@ export interface SimEvent {
     | 'shush'
     | 'gary_freeze'
     | 'gary_excuse'
+    | 'monster_step'
+    | 'monster_neck_crack'
+    | 'monster_spot'
     | 'chicken_bounce'
     | 'grenade_clink'
     | 'grenade_tick'
@@ -199,4 +207,5 @@ export interface SimEvent {
   points?: number;
   label?: string;
   kind?: NoiseKind;
+  sprinting?: boolean;
 }

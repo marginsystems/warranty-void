@@ -269,12 +269,41 @@ export class FirstPersonViewmodels {
     this.beamCone.renderOrder = 5;
     this.leftHand.add(this.beamCone);
 
-    // Real-time SpotLight + subtle bounce fill
-    this.spotLight = new THREE.SpotLight(0xfff0d2, 16.0, 26.0, Math.PI * 0.25, 0.72, 1.45);
+    // Realistic dirty incandescent flashlight lens gobo (bright hot spot + subtle glass smudge ring!)
+    const goboCanvas = document.createElement('canvas');
+    goboCanvas.width = 256;
+    goboCanvas.height = 256;
+    const gCtx = goboCanvas.getContext('2d')!;
+    gCtx.fillStyle = '#000000';
+    gCtx.fillRect(0, 0, 256, 256);
+    const rg = gCtx.createRadialGradient(128, 128, 4, 128, 128, 124);
+    rg.addColorStop(0.0, 'rgba(255, 250, 236, 1.0)');
+    rg.addColorStop(0.28, 'rgba(255, 240, 212, 0.92)');
+    rg.addColorStop(0.55, 'rgba(220, 200, 168, 0.42)');
+    rg.addColorStop(0.76, 'rgba(245, 224, 186, 0.52)'); // authentic parabolic reflector outer halo ring!
+    rg.addColorStop(0.88, 'rgba(130, 118, 98, 0.16)');
+    rg.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+    gCtx.fillStyle = rg;
+    gCtx.fillRect(0, 0, 256, 256);
+    // Faint dirty lens smudges for gritty realism
+    for (let i = 0; i < 18; i++) {
+      const a = i * 1.9;
+      const rad = 28 + (i % 5) * 18;
+      gCtx.fillStyle = 'rgba(0,0,0,0.08)';
+      gCtx.beginPath();
+      gCtx.arc(128 + Math.cos(a) * rad, 128 + Math.sin(a) * rad, 8 + (i % 4) * 5, 0, Math.PI * 2);
+      gCtx.fill();
+    }
+    const goboTex = new THREE.CanvasTexture(goboCanvas);
+    goboTex.colorSpace = THREE.SRGBColorSpace;
+
+    // Tight, claustrophobic high-contrast horror SpotLight! (NEVER toggle .visible — modulate intensity only!)
+    this.spotLight = new THREE.SpotLight(0xffe9c4, 28.0, 22.0, Math.PI * 0.21, 0.58, 1.6);
+    this.spotLight.map = goboTex;
     this.spotLight.castShadow = true;
     this.spotLight.shadow.mapSize.set(1024, 1024);
     this.spotLight.shadow.camera.near = 0.25;
-    this.spotLight.shadow.camera.far = 26.0;
+    this.spotLight.shadow.camera.far = 22.0;
     this.spotLight.shadow.bias = -0.0005;
     this.spotLight.shadow.normalBias = 0.02;
     this.spotLight.position.set(-0.18, -0.12, -0.25);
@@ -283,8 +312,8 @@ export class FirstPersonViewmodels {
     camera.add(this.spotTarget);
     this.spotLight.target = this.spotTarget;
 
-    // Subtle local light so our PBR first-person weapon viewmodels gleam realistically even in dim rooms!
-    this.fillLight = new THREE.PointLight(0xffe7c2, 0.82, 3.6, 1.9);
+    // Very subtle local bounce solely for viewmodel readability (keeps peripheral darkness oppressive!)
+    this.fillLight = new THREE.PointLight(0xffdfb0, 0.28, 2.6, 2.0);
     this.fillLight.position.set(0.05, 0.04, -0.30);
     camera.add(this.fillLight);
 
@@ -696,12 +725,13 @@ export class FirstPersonViewmodels {
     return { group: g, pullRing };
   }
 
-  update(player: PlayerSimState, time: number, dt: number, visible: boolean): void {
+  update(player: PlayerSimState, time: number, dt: number, visible: boolean, danger = 0): void {
     this.root.visible = visible;
-    this.spotLight.visible = visible && player.flashlightOn;
-    this.fillLight.visible = visible && player.flashlightOn;
+    // CRITICAL: Keep spotLight & fillLight ALWAYS .visible = true so Three.js NEVER recompiles
+    // WebGL2 shaders when flashlight dies, smacks back on, or shifts start/end!
+    const flPower = visible && player.flashlightOn ? player.flashlightFlicker : 0;
 
-    // Smooth camera mouse sway
+    // Smooth camera mouse sway + panicked adrenaline hand tremor when monster is near!
     let dyaw = player.yaw - this.lastYaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
@@ -713,31 +743,36 @@ export class FirstPersonViewmodels {
     this.swayX += (THREE.MathUtils.clamp(dyaw * 0.45, -0.05, 0.05) - this.swayX) * kSway;
     this.swayY += (THREE.MathUtils.clamp(dpitch * 0.45, -0.05, 0.05) - this.swayY) * kSway;
 
+    const tremor = danger * danger * 0.0095;
+    const tremX = Math.sin(time * 41.0) * tremor;
+    const tremY = Math.cos(time * 37.0) * tremor;
+
     const moveFactor = Math.min(1, player.speed / 3.85);
     const bobX = Math.cos(player.bobPhase * 0.5) * 0.015 * moveFactor;
     const bobY = Math.abs(Math.sin(player.bobPhase)) * 0.018 * moveFactor;
 
     // -------------------------------------------------------------
-    // UPDATE FLASHLIGHT RIG & SMACK ANIMATION
+    // UPDATE FLASHLIGHT RIG, TERROR BEAM TREMOR & SMACK ANIMATION
     // -------------------------------------------------------------
     const smack = player.smackAnim;
     const smackPunch = Math.sin(smack * Math.PI);
     this.leftHand.position.set(
-      -0.27 + bobX - this.swayX * 0.6 + smackPunch * 0.11,
-      -0.23 - bobY - this.swayY * 0.6 + smackPunch * 0.07,
+      -0.27 + bobX - this.swayX * 0.6 + smackPunch * 0.11 + tremX,
+      -0.23 - bobY - this.swayY * 0.6 + smackPunch * 0.07 + tremY,
       -0.45 + smackPunch * 0.06,
     );
     this.leftHand.rotation.set(
-      smackPunch * 0.35,
-      -0.06 - smackPunch * 0.48,
+      smackPunch * 0.35 + tremY * 2.2,
+      -0.06 - smackPunch * 0.48 + tremX * 2.4,
       smackPunch * 0.65,
     );
 
-    const flPower = player.flashlightOn ? player.flashlightFlicker : 0;
-    this.spotLight.intensity = 16.0 * flPower;
-    this.fillLight.intensity = 0.82 * flPower;
+    // Trembling spotlight target makes the horror beam visibly shake in your hands when terrified!
+    this.spotTarget.position.set(tremX * 14.0, -0.02 + tremY * 14.0, -6.0);
+    this.spotLight.intensity = 28.0 * flPower;
+    this.fillLight.intensity = 0.28 * flPower;
     this.beamCone.visible = visible && flPower > 0.05;
-    this.beamMat.uniforms.uOpacity.value = 0.072 * flPower;
+    this.beamMat.uniforms.uOpacity.value = 0.088 * flPower;
     this.filamentMat.emissiveIntensity = 3.2 * flPower;
     this.glassMat.opacity = 0.16 + 0.14 * flPower;
 
