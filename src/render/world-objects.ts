@@ -111,21 +111,21 @@ export class WorldDynamicObjects {
   private readonly breakerFuses: THREE.Mesh[] = [];
   private readonly breakerLever: THREE.Group;
   private readonly breakerLight: THREE.PointLight;
-  private readonly breakerSparkLight: THREE.PointLight;
+  private readonly breakerSparkLight: THREE.PointLight | null;
   private readonly breakerPos = new THREE.Vector3();
   private sparkFlashTimer = 0;
   private readonly sparkPool: SparkParticle[] = [];
   private readonly sconceLights: THREE.PointLight[] = [];
 
   // Fuse geometry roots are detached from their permanently-visible PointLights -> ZERO WebGL shader recompiles on pickup!
-  private readonly fuseMeshes = new Map<string, { root: THREE.Group; light: THREE.PointLight }>();
+  private readonly fuseMeshes = new Map<string, { root: THREE.Group; light: THREE.PointLight | null }>();
   private readonly cardMeshes = new Map<string, THREE.Mesh>();
   private readonly projectileMeshes = new Map<number, THREE.Group>();
   private readonly chickenMeshPool: THREE.Group[] = [];
   private readonly grenadeMeshPool: THREE.Group[] = [];
 
   private readonly phoneRingMesh: THREE.Mesh;
-  private readonly phoneLight: THREE.PointLight;
+  private readonly phoneLight: THREE.PointLight | null;
   private readonly musicNotes: MusicNoteSprite[] = [];
 
   // Confetti InstancedMesh
@@ -144,11 +144,10 @@ export class WorldDynamicObjects {
   private soundRingCursor = 0;
   private readonly ringGeo = new THREE.RingGeometry(0.84, 1.0, 32);
 
-  // Floating atmospheric dust motes + creeping floor mist + moonlight shafts + lightning + phantom shadow apparition
+  // Floating atmospheric dust motes + creeping floor mist + moonlight shafts + phantom shadow apparition
   private readonly dustPoints: THREE.Points;
   private readonly mistSprites: Array<{ sprite: THREE.Sprite; baseX: number; baseZ: number; phase: number; speed: number }> = [];
   private readonly moonShaftMats: THREE.MeshBasicMaterial[] = [];
-  private readonly lightningLight: THREE.DirectionalLight;
   private readonly sconceGlobeMats: THREE.MeshStandardMaterial[] = [];
   private readonly phantomGroup: THREE.Group;
   private phantomTimer = 0;
@@ -156,7 +155,7 @@ export class WorldDynamicObjects {
   private readonly phantomStart = new THREE.Vector3();
   private readonly phantomEnd = new THREE.Vector3();
 
-  constructor(layout: LayoutData) {
+  constructor(layout: LayoutData, lowPowerSoftwareGl = false) {
     this.ringGeo.rotateX(-Math.PI * 0.5);
 
     const walnutPbr = createWalnutWoodPbr();
@@ -184,7 +183,7 @@ export class WorldDynamicObjects {
     // 0A. HERO CENTRAL READING HALL CENTERPIECE WALL (Z = -3.61)
     //     Replaces blank grey wall behind The Librarian & Gary with museum-grade architecture!
     // -------------------------------------------------------------
-    this.buildHeroCentralWall(matMahogany, matBrass);
+    this.buildHeroCentralWall(matMahogany, matBrass, lowPowerSoftwareGl);
 
     // -------------------------------------------------------------
     // 0B. LIBRARY BOOKSTACK ENDCAPS & BRASS DEWEY PLAQUES
@@ -308,10 +307,14 @@ export class WorldDynamicObjects {
     this.breakerLight.position.set(0, 0.22, -0.36);
     bpGroup.add(this.breakerLight);
 
-    // Momentary electric spark flash light when a fuse slots in!
-    this.breakerSparkLight = new THREE.PointLight(0x88e8ff, 0, 5.0, 2.0);
-    this.breakerSparkLight.position.set(0, 0.04, -0.26);
-    bpGroup.add(this.breakerSparkLight);
+    // Momentary electric spark flash light when a fuse slots in! (Omitted on CPU software rasterizers to cut light loop cost!)
+    if (!lowPowerSoftwareGl) {
+      this.breakerSparkLight = new THREE.PointLight(0x88e8ff, 0, 5.0, 2.0);
+      this.breakerSparkLight.position.set(0, 0.04, -0.26);
+      bpGroup.add(this.breakerSparkLight);
+    } else {
+      this.breakerSparkLight = null;
+    }
     this.group.add(bpGroup);
 
     // -------------------------------------------------------------
@@ -339,9 +342,12 @@ export class WorldDynamicObjects {
 
       // CRITICAL FIX: Attach PointLight directly to this.group (NOT fRoot) so hiding fRoot on pickup
       // NEVER changes NUM_POINT_LIGHTS and NEVER triggers a WebGL2 shader recompile freeze!
-      const pt = new THREE.PointLight(0xff9828, 1.55, 3.8, 2.0);
-      pt.position.set(f.x, f.y + 0.27, f.z);
-      this.group.add(pt);
+      let pt: THREE.PointLight | null = null;
+      if (!lowPowerSoftwareGl) {
+        pt = new THREE.PointLight(0xff9828, 1.55, 3.8, 2.0);
+        pt.position.set(f.x, f.y + 0.27, f.z);
+        this.group.add(pt);
+      }
 
       this.group.add(fRoot);
       this.fuseMeshes.set(f.id, { root: fRoot, light: pt });
@@ -419,9 +425,13 @@ export class WorldDynamicObjects {
     this.phoneRingMesh.visible = false;
     this.group.add(this.phoneRingMesh);
 
-    this.phoneLight = new THREE.PointLight(0x4aff94, 0.0, 4.5, 1.8);
-    this.phoneLight.position.set(ph.x, ph.y + 0.35, ph.z);
-    this.group.add(this.phoneLight);
+    if (!lowPowerSoftwareGl) {
+      this.phoneLight = new THREE.PointLight(0x4aff94, 0.0, 4.5, 1.8);
+      this.phoneLight.position.set(ph.x, ph.y + 0.35, ph.z);
+      this.group.add(this.phoneLight);
+    } else {
+      this.phoneLight = null;
+    }
 
     const noteTex1 = createMusicNoteTexture('♪');
     const noteTex2 = createMusicNoteTexture('♫');
@@ -531,11 +541,6 @@ export class WorldDynamicObjects {
     // -------------------------------------------------------------
     this.buildGothicHorrorAtmosphere(layout);
 
-    // Permanent cold-blue midnight lightning directional light (intensity modulated 0..4.2 -> ZERO shader recompiles!)
-    this.lightningLight = new THREE.DirectionalLight(0x98c2ff, 0.0);
-    this.lightningLight.position.set(0.0, 5.2, -13.5);
-    this.group.add(this.lightningLight);
-
     // Phantom hallway dart silhouette (tall pitch-black shadow that darts briefly across a doorway during fakeouts!)
     this.phantomGroup = new THREE.Group();
     const shadowMat = new THREE.MeshBasicMaterial({
@@ -569,9 +574,7 @@ export class WorldDynamicObjects {
     const mistTex = new THREE.CanvasTexture(mistCanvas);
 
     const mistSpots: Array<[number, number]> = [
-      [-8.2, 2.2], [-8.0, -3.4], [-4.8, 1.0], [-4.5, -2.5], [-1.8, 3.8], [1.8, 3.8],
-      [-2.2, -1.2], [2.2, -1.2], [0.0, 0.8], [4.6, 1.2], [4.8, -2.4], [8.0, 2.0],
-      [8.2, -3.2], [-3.0, -6.2], [3.0, -6.2], [0.0, 6.2],
+      [-8.0, -1.8], [-4.5, 0.5], [0.0, 0.6], [4.5, 0.5], [8.0, -1.8], [0.0, 5.8],
     ];
     for (let i = 0; i < mistSpots.length; i++) {
       const [mx, mz] = mistSpots[i];
@@ -583,15 +586,15 @@ export class WorldDynamicObjects {
         depthWrite: false,
       });
       const sp = new THREE.Sprite(mat);
-      sp.position.set(mx, 0.36 + (i % 3) * 0.09, mz);
-      sp.scale.set(3.4 + (i % 3) * 0.8, 1.15 + (i % 2) * 0.35, 1);
+      sp.position.set(mx, 0.34 + (i % 2) * 0.08, mz);
+      sp.scale.set(2.5, 0.92, 1);
       this.group.add(sp);
       this.mistSprites.push({
         sprite: sp,
         baseX: mx,
         baseZ: mz,
         phase: i * 1.17,
-        speed: 0.22 + (i % 4) * 0.05,
+        speed: 0.22 + (i % 3) * 0.05,
       });
     }
 
@@ -631,10 +634,9 @@ export class WorldDynamicObjects {
       wc.stroke();
     }
     const webTex = new THREE.CanvasTexture(webCanvas);
-    const webMat = new THREE.MeshStandardMaterial({
+    // Lambert reacts cleanly to the player's flashlight without full 12-light GGX PBR overhead on alpha quads!
+    const webMat = new THREE.MeshLambertMaterial({
       map: webTex,
-      roughness: 0.95,
-      metalness: 0.0,
       transparent: true,
       opacity: 0.42,
       side: THREE.DoubleSide,
@@ -680,10 +682,8 @@ export class WorldDynamicObjects {
       sc.stroke();
     }
     const scratchTex = new THREE.CanvasTexture(scratchCanvas);
-    const scratchMat = new THREE.MeshStandardMaterial({
+    const scratchMat = new THREE.MeshLambertMaterial({
       map: scratchTex,
-      roughness: 0.72,
-      metalness: 0.04,
       transparent: true,
       opacity: 0.85,
       depthWrite: false,
@@ -747,7 +747,11 @@ export class WorldDynamicObjects {
     this.phantomGroup.visible = true;
   }
 
-  private buildHeroCentralWall(matMahogany: THREE.MeshStandardMaterial, matBrass: THREE.MeshStandardMaterial): void {
+  private buildHeroCentralWall(
+    matMahogany: THREE.MeshStandardMaterial,
+    matBrass: THREE.MeshStandardMaterial,
+    lowPowerSoftwareGl = false,
+  ): void {
     const wallGroup = new THREE.Group();
     // South face of wall_study_c is at Z = -3.8 + 0.18 = -3.62 -> dress proudly at Z = -3.595!
     wallGroup.position.set(0, 0, -3.595);
@@ -853,10 +857,12 @@ export class WorldDynamicObjects {
       globe.position.set(sx, 2.35, 0.165);
       wallGroup.add(globe);
 
-      const sLight = new THREE.PointLight(0xff9b3c, 2.2, 5.2, 1.85);
-      sLight.position.set(sx, 2.38, 0.34);
-      wallGroup.add(sLight);
-      this.sconceLights.push(sLight);
+      if (!lowPowerSoftwareGl) {
+        const sLight = new THREE.PointLight(0xff9b3c, 2.2, 5.2, 1.85);
+        sLight.position.set(sx, 2.38, 0.34);
+        wallGroup.add(sLight);
+        this.sconceLights.push(sLight);
+      }
     }
 
     this.group.add(wallGroup);
@@ -1090,10 +1096,9 @@ export class WorldDynamicObjects {
       lb.mat.color.setRGB(2.4 * f, 1.55 * f, 0.68 * f);
     }
 
-    // Midnight lightning flash illuminating north gothic windows & volumetric moonlight shafts!
-    this.lightningLight.intensity = lightningIntensity * 4.2;
+    // Midnight lightning flash illuminating north-window volumetric moonlight shafts! (Zero extra directional light cost!)
     for (let i = 0; i < this.moonShaftMats.length; i++) {
-      this.moonShaftMats[i].opacity = (blackout ? 0.095 : 0.055) + lightningIntensity * 0.24;
+      this.moonShaftMats[i].opacity = (blackout ? 0.095 : 0.055) + lightningIntensity * 0.26;
     }
 
     // Phantom hallway silhouette dart update
@@ -1137,9 +1142,9 @@ export class WorldDynamicObjects {
 
     if (this.sparkFlashTimer > 0) {
       this.sparkFlashTimer = Math.max(0, this.sparkFlashTimer - dt);
-      this.breakerSparkLight.intensity = (this.sparkFlashTimer / 0.28) * 14.0;
+      if (this.breakerSparkLight) this.breakerSparkLight.intensity = (this.sparkFlashTimer / 0.28) * 14.0;
     } else {
-      this.breakerSparkLight.intensity = 0;
+      if (this.breakerSparkLight) this.breakerSparkLight.intensity = 0;
     }
     for (const sp of this.sparkPool) {
       if (!sp.mesh.visible) continue;
@@ -1163,9 +1168,9 @@ export class WorldDynamicObjects {
       if (!f.collected) {
         entry.root.position.y = f.y + 0.11 + Math.sin(time * 3.1 + f.x) * 0.025;
         entry.root.rotation.y = time * 1.4 + f.z;
-        entry.light.intensity = 1.45 + Math.sin(time * 15.0 + f.x * 3.0) * 0.30;
+        if (entry.light) entry.light.intensity = 1.45 + Math.sin(time * 15.0 + f.x * 3.0) * 0.30;
       } else {
-        entry.light.intensity = 0;
+        if (entry.light) entry.light.intensity = 0;
       }
     }
 
@@ -1182,7 +1187,7 @@ export class WorldDynamicObjects {
       const p = (time * 1.8) % 1.0;
       this.phoneRingMesh.scale.setScalar(0.8 + p * 2.4);
       (this.phoneRingMesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.8;
-      this.phoneLight.intensity = 1.6 + Math.sin(time * 9.0) * 0.6;
+      if (this.phoneLight) this.phoneLight.intensity = 1.6 + Math.sin(time * 9.0) * 0.6;
 
       for (const n of this.musicNotes) {
         n.sprite.visible = true;
@@ -1195,7 +1200,7 @@ export class WorldDynamicObjects {
         (n.sprite.material as THREE.SpriteMaterial).opacity = Math.sin(cycle * Math.PI) * 0.92;
       }
     } else {
-      this.phoneLight.intensity = 0;
+      if (this.phoneLight) this.phoneLight.intensity = 0;
       for (const n of this.musicNotes) n.sprite.visible = false;
     }
 

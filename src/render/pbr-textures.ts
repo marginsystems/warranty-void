@@ -191,7 +191,9 @@ export function createBluedSteelPbr(): PbrTextureSet {
 }
 
 /** Weathered oiled walnut woodgrain for shotgun stock, forend, and revolver grip. */
+let cachedWalnutPbr: PbrTextureSet | null = null;
 export function createWalnutWoodPbr(): PbrTextureSet {
+  if (cachedWalnutPbr) return cachedWalnutPbr;
   const [ac, actx] = makeCanvas(512, 512);
   const [bc, bctx] = makeCanvas(512, 512);
   const [rc, rctx] = makeCanvas(512, 512);
@@ -221,11 +223,12 @@ export function createWalnutWoodPbr(): PbrTextureSet {
     bctx.stroke();
   }
 
-  return {
+  cachedWalnutPbr = {
     map: toTex(ac, true, 1, 1),
     bumpMap: toTex(bc, false, 1, 1),
     roughnessMap: toTex(rc, false, 1, 1),
   };
+  return cachedWalnutPbr;
 }
 
 /** Pebbled glossy vulcanized latex yellow rubber for Tactical Rubber Chicken. */

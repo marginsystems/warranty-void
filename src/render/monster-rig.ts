@@ -37,6 +37,7 @@ float wvNoise3(vec3 p) {
 function patchHorrorSculptMaterial(
   mat: THREE.MeshStandardMaterial,
   variant: 'gary_bone' | 'lib_cloth' | 'lib_skin' | 'blindfold',
+  lowPowerSoftwareGl = false,
 ): void {
   if (variant === 'gary_bone') {
     mat.color.setHex(0x887f6e);
@@ -54,6 +55,13 @@ function patchHorrorSculptMaterial(
     mat.color.setHex(0x7c7058);
     mat.roughness = 0.92;
     mat.metalness = 0.02;
+  }
+
+  // On software CPU rasterizers (SwiftShader/llvmpipe), skip heavy 16-hash 3D noise + dFdx/dFdy derivatives
+  // across 76k monster triangles while preserving the silhouette & lighting; hardware GPUs get full micro-relief!
+  if (lowPowerSoftwareGl) {
+    mat.needsUpdate = true;
+    return;
   }
 
   mat.customProgramCacheKey = () => `wv_nightmare_sculpt_v5_${variant}`;
@@ -221,10 +229,12 @@ export class MonsterVisualRig {
   private readonly scareLight: THREE.PointLight;
   private walkPhase = 0;
   private lastGaryPose: GaryPose | null = null;
-  private activeKind: MonsterKind = 'librarian';
+  private activeKind: MonsterKind | null = null;
   private libJawRestY = 0;
+  private readonly lowPowerSoftwareGl: boolean;
 
-  constructor() {
+  constructor(lowPowerSoftwareGl = false) {
+    this.lowPowerSoftwareGl = lowPowerSoftwareGl;
     this.scareLight = new THREE.PointLight(0xd2dde8, 0.14, 3.6, 2.0);
     this.scareLight.position.set(0, 2.22, 0.36);
     this.group.add(this.scareLight);
@@ -245,11 +255,11 @@ export class MonsterVisualRig {
         for (const m of mats) {
           if (m instanceof THREE.MeshStandardMaterial) {
             if (m.name.includes('Lib_Dress') || m.name.includes('Lib_Cardigan')) {
-              patchHorrorSculptMaterial(m, 'lib_cloth');
+              patchHorrorSculptMaterial(m, 'lib_cloth', this.lowPowerSoftwareGl);
             } else if (m.name.includes('Lib_Skin')) {
-              patchHorrorSculptMaterial(m, 'lib_skin');
+              patchHorrorSculptMaterial(m, 'lib_skin', this.lowPowerSoftwareGl);
             } else if (m.name.includes('Lib_Blindfold')) {
-              patchHorrorSculptMaterial(m, 'blindfold');
+              patchHorrorSculptMaterial(m, 'blindfold', this.lowPowerSoftwareGl);
             } else if (m.name.includes('Lib_DarkVoid')) {
               m.color.setHex(0x020102);
               m.roughness = 0.99;
@@ -281,7 +291,7 @@ export class MonsterVisualRig {
         for (const m of mats) {
           if (m instanceof THREE.MeshStandardMaterial) {
             if (m.name.includes('Gary_Skin')) {
-              patchHorrorSculptMaterial(m, 'gary_bone');
+              patchHorrorSculptMaterial(m, 'gary_bone', this.lowPowerSoftwareGl);
             } else if (m.name.includes('Gary_Dark')) {
               m.color.setHex(0x020102);
               m.roughness = 0.99;
@@ -321,6 +331,7 @@ export class MonsterVisualRig {
     }
 
     this.group.add(this.garyRoot);
+    this.activeKind = null;
     this.setActiveKind('librarian');
   }
 

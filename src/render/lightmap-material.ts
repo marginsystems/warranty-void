@@ -13,6 +13,7 @@ export function patchCyclesLightmapMaterial(
   mat: THREE.MeshStandardMaterial,
   lightMap: THREE.Texture,
   lightmapScale: number,
+  lowPowerSoftwareGl = false,
 ): void {
   mat.lightMap = lightMap;
   // Oppressive horror GI level: silhouettes stay barely readable in moonlit rooms while book-stack
@@ -41,31 +42,41 @@ export function patchCyclesLightmapMaterial(
 
   const prevCompile = mat.onBeforeCompile;
   // CRITICAL: Shared key across all archive materials so WebGL2 compiles ONE program instead of 40!
-  mat.customProgramCacheKey = () => 'wv_cycles_horror_lm_v3';
+  mat.customProgramCacheKey = () => (lowPowerSoftwareGl ? 'wv_cycles_horror_lm_v3_sw' : 'wv_cycles_horror_lm_v3');
   mat.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile(shader, renderer);
 
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vArchiveWorldPos;')
-      .replace(
-        '#include <worldpos_vertex>',
-        '#include <worldpos_vertex>\nvArchiveWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;',
-      );
+    if (!lowPowerSoftwareGl) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vArchiveWorldPos;')
+        .replace(
+          '#include <worldpos_vertex>',
+          '#include <worldpos_vertex>\nvArchiveWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;',
+        );
 
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vArchiveWorldPos;')
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        // Subtle damp aged wood/stone floor gloss patches catching the sweeping flashlight beam!
-        float dampPatch = smoothstep(0.18, 0.84, sin(vArchiveWorldPos.x * 1.35 + vArchiveWorldPos.z * 0.95) * cos(vArchiveWorldPos.z * 1.65 - vArchiveWorldPos.x * 0.72));
-        float lowFloor = 1.0 - smoothstep(0.0, 0.35, vArchiveWorldPos.y);
-        roughnessFactor = clamp(roughnessFactor * mix(1.0, 0.58, dampPatch * lowFloor * 0.85), 0.18, 0.98);
-        `,
-      );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vArchiveWorldPos;')
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          // Subtle damp aged wood/stone floor gloss patches catching the sweeping flashlight beam!
+          float dampPatch = smoothstep(0.18, 0.84, sin(vArchiveWorldPos.x * 1.35 + vArchiveWorldPos.z * 0.95) * cos(vArchiveWorldPos.z * 1.65 - vArchiveWorldPos.x * 0.72));
+          float lowFloor = 1.0 - smoothstep(0.0, 0.35, vArchiveWorldPos.y);
+          roughnessFactor = clamp(roughnessFactor * mix(1.0, 0.58, dampPatch * lowFloor * 0.85), 0.18, 0.98);
+          `,
+        );
+    }
 
     const needle = '#include <lights_fragment_maps>';
     if (shader.fragmentShader.includes(needle)) {
+      const patinaGlsl = lowPowerSoftwareGl
+        ? ''
+        : `
+          // Subtle aged dust-and-grime patina darkening near floor baseboards & upper ceiling corners
+          float cornerDark = mix(0.76, 1.0, smoothstep(0.0, 0.45, vArchiveWorldPos.y))
+                           * mix(0.82, 1.0, smoothstep(3.9, 3.0, vArchiveWorldPos.y));
+          diffuseColor.rgb *= cornerDark;
+        `;
       shader.fragmentShader = shader.fragmentShader.replace(
         needle,
         `
@@ -73,12 +84,7 @@ export function patchCyclesLightmapMaterial(
         #ifdef USE_LIGHTMAP
           // Zero uniform diffuse IBL so Cycles shadows stay pitch-deep and oppressive
           iblIrradiance = vec3( 0.0 );
-
-          // Subtle aged dust-and-grime patina darkening near floor baseboards & upper ceiling corners
-          float cornerDark = mix(0.76, 1.0, smoothstep(0.0, 0.45, vArchiveWorldPos.y))
-                           * mix(0.82, 1.0, smoothstep(3.9, 3.0, vArchiveWorldPos.y));
-          diffuseColor.rgb *= cornerDark;
-
+          ${patinaGlsl}
           vec3 cyclesDiffuse = lightMapIrradiance * RECIPROCAL_PI;
           float lmLum = dot( cyclesDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) );
           float localVis = clamp( pow( lmLum * 1.15 + 0.025, 0.65 ), 0.03, 1.0 );
@@ -131,6 +137,7 @@ export function applyCyclesLightmapsToArchive(
   root: THREE.Object3D,
   manifest: ArchiveManifest,
   lightmaps: Record<string, THREE.Texture>,
+  lowPowerSoftwareGl = false,
 ): PatchedArchiveRefs {
   const clonedCache = new Map<string, THREE.Material>();
   let exitSignMat: THREE.MeshBasicMaterial | null = null;
@@ -144,17 +151,24 @@ export function applyCyclesLightmapsToArchive(
     if (name.startsWith('WindowGlass')) {
       obj.castShadow = false;
       obj.receiveShadow = false;
-      obj.material = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(0x3a567d),
-        emissive: new THREE.Color(0x0c1a36),
-        emissiveIntensity: 0.65,
-        roughness: 0.12,
-        metalness: 0.05,
-        transparent: true,
-        opacity: 0.34,
-        envMapIntensity: 1.0,
-        depthWrite: false,
-      });
+      obj.material = lowPowerSoftwareGl
+        ? new THREE.MeshBasicMaterial({
+            color: new THREE.Color(0x233856),
+            transparent: true,
+            opacity: 0.34,
+            depthWrite: false,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: new THREE.Color(0x3a567d),
+            emissive: new THREE.Color(0x0c1a36),
+            emissiveIntensity: 0.65,
+            roughness: 0.12,
+            metalness: 0.05,
+            transparent: true,
+            opacity: 0.34,
+            envMapIntensity: 1.0,
+            depthWrite: false,
+          });
       return;
     }
 
@@ -197,10 +211,28 @@ export function applyCyclesLightmapsToArchive(
 
     const lmTex = atlasName ? lightmaps[atlasName] : undefined;
     if (!lmTex || !obj.geometry.attributes.uv1) {
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const m of mats) {
-        if (m instanceof THREE.MeshStandardMaterial) {
-          m.envMapIntensity = 0.35;
+      if (lowPowerSoftwareGl) {
+        const toSwMat = (m: THREE.Material): THREE.Material => {
+          if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+          const key = `sw_nolm::${m.uuid}`;
+          const cached = clonedCache.get(key);
+          if (cached) return cached;
+          const lm = new THREE.MeshLambertMaterial({
+            color: m.color.clone(),
+            map: m.map,
+            emissive: m.emissive.clone(),
+            emissiveIntensity: m.emissiveIntensity,
+          });
+          clonedCache.set(key, lm);
+          return lm;
+        };
+        obj.material = Array.isArray(obj.material) ? obj.material.map(toSwMat) : toSwMat(obj.material);
+      } else {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            m.envMapIntensity = 0.35;
+          }
         }
       }
       return;
@@ -212,8 +244,29 @@ export function applyCyclesLightmapsToArchive(
       const existing = clonedCache.get(cacheKey);
       if (existing) return existing;
 
+      if (lowPowerSoftwareGl) {
+        // Software CPU rasterizers use lightweight Lambert + Cycles baked lightmaps (~2 shaders instead of ~20 GGX PBR programs!)
+        const col = srcMat.color.clone();
+        const hsl = { h: 0, s: 0, l: 0 };
+        col.getHSL(hsl);
+        const lowName = srcMat.name.toLowerCase();
+        if (lowName.includes('book') || lowName.includes('shelf') || lowName.includes('wood')) {
+          col.setHSL(hsl.h, hsl.s * 0.48, hsl.l * 0.50);
+        } else {
+          col.setHSL(hsl.h, hsl.s * 0.62, hsl.l * 0.66);
+        }
+        const swMat = new THREE.MeshLambertMaterial({
+          color: col,
+          map: srcMat.map,
+          lightMap: lmTex,
+          lightMapIntensity: manifest.lightmapScale * Math.PI * 0.44,
+        });
+        clonedCache.set(cacheKey, swMat);
+        return swMat;
+      }
+
       const mat = srcMat.clone();
-      patchCyclesLightmapMaterial(mat, lmTex, manifest.lightmapScale);
+      patchCyclesLightmapMaterial(mat, lmTex, manifest.lightmapScale, false);
       clonedCache.set(cacheKey, mat);
       return mat;
     };

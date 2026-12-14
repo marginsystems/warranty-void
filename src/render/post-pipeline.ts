@@ -193,13 +193,14 @@ export function createHorrorPostPipeline(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
+  lowPowerSoftwareGl = false,
 ): HorrorPostPipeline {
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  const pixelRatio = lowPowerSoftwareGl ? 0.5 : Math.min(window.devicePixelRatio || 1, 2);
   const w = Math.max(2, Math.floor(window.innerWidth * pixelRatio));
   const h = Math.max(2, Math.floor(window.innerHeight * pixelRatio));
 
   const rt = new THREE.WebGLRenderTarget(w, h, {
-    type: THREE.HalfFloatType,
+    type: lowPowerSoftwareGl ? THREE.UnsignedByteType : THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     depthBuffer: true,
@@ -210,13 +211,13 @@ export function createHorrorPostPipeline(
   composer.setSize(window.innerWidth, window.innerHeight);
 
   const renderPass = new RenderPass(scene, camera);
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.36, 1.65);
-  const smaaPass = new SMAAPass();
+  const bloomPass = lowPowerSoftwareGl ? null : new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.36, 1.65);
+  const smaaPass = lowPowerSoftwareGl ? null : new SMAAPass();
   const filmPass = new HorrorFilmPass();
 
   composer.addPass(renderPass);
-  composer.addPass(bloomPass);
-  composer.addPass(smaaPass);
+  if (bloomPass) composer.addPass(bloomPass);
+  if (smaaPass) composer.addPass(smaaPass);
   composer.addPass(filmPass);
 
   return {
@@ -231,15 +232,16 @@ export function createHorrorPostPipeline(
       composer.render();
     },
     setSize(width, height, pr) {
-      const rw = Math.max(2, Math.floor(width * pr));
-      const rh = Math.max(2, Math.floor(height * pr));
-      composer.setPixelRatio(pr);
+      const effPr = lowPowerSoftwareGl ? 0.5 : pr;
+      const rw = Math.max(2, Math.floor(width * effPr));
+      const rh = Math.max(2, Math.floor(height * effPr));
+      composer.setPixelRatio(effPr);
       composer.setSize(width, height);
-      bloomPass.setSize(rw, rh);
+      bloomPass?.setSize(rw, rh);
     },
     dispose() {
-      bloomPass.dispose();
-      smaaPass.dispose();
+      bloomPass?.dispose();
+      smaaPass?.dispose();
       filmPass.dispose();
       rt.dispose();
       composer.dispose();

@@ -28,19 +28,55 @@ function getArchiveZoneName(x: number, z: number): string {
 async function boot(): Promise<void> {
   const app = document.getElementById('app')!;
 
+  // 0. Mount title HUD immediately & yield one paint frame so first-paint NEVER sits blank while WebGL/textures init!
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  const audio = new ArchiveAudioEngine();
+  let jumpscareTimer = 0;
+  let requestLock = () => {};
+  let startShift = (_kind: MonsterKind) => {};
+
+  const hud = new ContractorHud(app, {
+    onStartShift: (kind) => startShift(kind),
+    onResume: () => {
+      if (sim.mode === 'paused') {
+        sim.mode = 'playing';
+        requestLock();
+      }
+    },
+    onRestart: () => startShift(sim.monsterKind),
+    onToggleMute: () => {
+      const m = audio.toggleMute();
+      hud.setMuted(m);
+    },
+    onReturnTitle: () => {
+      audio.stopHoldMusic();
+      jumpscareTimer = 0;
+      sim.reset(sim.monsterKind, 'title');
+      document.exitPointerLock?.();
+    },
+  });
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
   // 1. Renderer (WebGL2 + PCF Shadows + AgX Horror Finishing Pass)
   const renderer = new THREE.WebGLRenderer({
     antialias: false,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // Detect software CPU rasterizers (SwiftShader/llvmpipe) to auto-select smooth lightweight render tier
+  const gl = renderer.getContext();
+  const dbgExt = gl.getExtension('WEBGL_debug_renderer_info');
+  const glVendorStr = dbgExt ? String(gl.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
+  const isSoftwareGl = /swiftshader|llvmpipe|software|mesa offscreen/i.test(glVendorStr);
+  const getTargetPixelRatio = () => (isSoftwareGl ? 0.5 : Math.min(window.devicePixelRatio || 1, 2));
+
+  renderer.setPixelRatio(getTargetPixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.domElement.className = 'wv-canvas';
-  app.appendChild(renderer.domElement);
+  app.prepend(renderer.domElement);
 
   // 2. Oppressive Claustrophobic Horror Scene & Fog (corridors swallow into pitch-black abyss beyond ~10m!)
   const scene = new THREE.Scene();
@@ -56,12 +92,10 @@ async function boot(): Promise<void> {
   scene.add(hemi);
 
   // 3. Core Subsystems
-  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
-  const audio = new ArchiveAudioEngine();
-  const post = createHorrorPostPipeline(renderer, scene, camera);
+  const post = createHorrorPostPipeline(renderer, scene, camera, isSoftwareGl);
   const viewmodels = new FirstPersonViewmodels(camera, scene);
-  const worldObjects = new WorldDynamicObjects(LAYOUT);
-  const monsterRig = new MonsterVisualRig();
+  const worldObjects = new WorldDynamicObjects(LAYOUT, isSoftwareGl);
+  const monsterRig = new MonsterVisualRig(isSoftwareGl);
   scene.add(worldObjects.group);
   scene.add(monsterRig.group);
 
@@ -70,7 +104,6 @@ async function boot(): Promise<void> {
   let flashWhiteout = 0;
   let blinkShutter = 0;
   let titlePanAngle = 0;
-  let jumpscareTimer = 0;
   const JUMPSCARE_DUR = 0.95;
   const tmpFacePos = new THREE.Vector3();
   const tmpCamPos = new THREE.Vector3();
@@ -83,7 +116,7 @@ async function boot(): Promise<void> {
   let pointerLocked = false;
   let assetsReady = false;
 
-  const requestLock = () => {
+  requestLock = () => {
     try {
       renderer.domElement.requestPointerLock?.();
     } catch {
@@ -91,7 +124,7 @@ async function boot(): Promise<void> {
     }
   };
 
-  const startShift = (kind: MonsterKind) => {
+  startShift = (kind: MonsterKind) => {
     if (!assetsReady) return;
     audio.ensureStarted();
     audio.stopHoldMusic();
@@ -114,27 +147,6 @@ async function boot(): Promise<void> {
       4.2,
     );
   };
-
-  const hud = new ContractorHud(app, {
-    onStartShift: startShift,
-    onResume: () => {
-      if (sim.mode === 'paused') {
-        sim.mode = 'playing';
-        requestLock();
-      }
-    },
-    onRestart: () => startShift(sim.monsterKind),
-    onToggleMute: () => {
-      const m = audio.toggleMute();
-      hud.setMuted(m);
-    },
-    onReturnTitle: () => {
-      audio.stopHoldMusic();
-      jumpscareTimer = 0;
-      sim.reset(sim.monsterKind, 'title');
-      document.exitPointerLock?.();
-    },
-  });
 
   document.addEventListener('pointerlockchange', () => {
     pointerLocked = document.pointerLockElement === renderer.domElement;
@@ -432,7 +444,7 @@ async function boot(): Promise<void> {
   });
 
   window.addEventListener('resize', () => {
-    const pr = Math.min(window.devicePixelRatio || 1, 2);
+    const pr = getTargetPixelRatio();
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(pr);
@@ -440,49 +452,43 @@ async function boot(): Promise<void> {
     post.setSize(window.innerWidth, window.innerHeight, pr);
   });
 
-  // 5. Async Load Cycles-Baked Archive GLB + 3 Lightmaps + Specular HDR + Nightmare Monsters + 19 ElevenLabs Horror SFX!
+  // 5. Async Load Cycles-Baked Archive GLB + 3 Lightmaps + Specular HDR + Nightmare Monsters + 24 ElevenLabs Horror SFX!
   try {
     const dracoLoader = new DRACOLoader();
     dracoLoader.setDecoderPath('./draco/');
     const gltfLoader = new GLTFLoader();
     gltfLoader.setDRACOLoader(dracoLoader);
-    const hdrLoader = new HDRLoader();
-    const pmrem = new THREE.PMREMGenerator(renderer);
 
     hud.setReady(false, 'LOADING ARCHIVE...');
     const manifestRes = await fetch('./archive_manifest.json');
     const manifest = (await manifestRes.json()) as ArchiveManifest;
 
-    // Kick off ElevenLabs audio preload in background so first rendered title frame NEVER stalls on 24 audio fetches!
-    void audio.preloadBuffers();
-
+    const envPromise = isSoftwareGl ? Promise.resolve(null) : new HDRLoader().loadAsync('./hdr/env_archive.hdr');
     const [archiveGltf, lightmaps, envHdr] = await Promise.all([
       gltfLoader.loadAsync('./models/archive.glb'),
       loadCyclesLightMaps(manifest, renderer.capabilities.getMaxAnisotropy()),
-      hdrLoader.loadAsync('./hdr/env_archive.hdr'),
+      envPromise,
       monsterRig.load(gltfLoader),
     ]);
+    // Stream all 24 ElevenLabs horror SFX right after 3D visual assets land (zero bandwidth contention on boot!)
+    void audio.preloadBuffers();
 
-    const envRT = pmrem.fromEquirectangular(envHdr);
-    scene.environment = envRT.texture;
-    envHdr.dispose();
-    pmrem.dispose();
+    if (envHdr) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envRT = pmrem.fromEquirectangular(envHdr);
+      scene.environment = envRT.texture;
+      envHdr.dispose();
+      pmrem.dispose();
+    }
     dracoLoader.dispose();
 
-    const refs = applyCyclesLightmapsToArchive(archiveGltf.scene, manifest, lightmaps);
+    const refs = applyCyclesLightmapsToArchive(archiveGltf.scene, manifest, lightmaps, isSoftwareGl);
     exitSignMat = refs.exitSignMat;
     lampBulbs = refs.lampBulbs;
     scene.add(archiveGltf.scene);
 
-    // Paint the title scene immediately, then quietly pre-warm Gary shaders after first paint -> instant boot + zero pickup stalls!
+    // Paint the title scene immediately (no blocking secondary compile pass during boot!)
     monsterRig.setActiveKind('librarian');
-    window.setTimeout(() => {
-      if (sim.mode === 'title') {
-        monsterRig.setActiveKind('gary');
-        renderer.compile(scene, camera);
-        monsterRig.setActiveKind('librarian');
-      }
-    }, 350);
 
     assetsReady = true;
     hud.setReady(true);
@@ -643,10 +649,31 @@ async function boot(): Promise<void> {
 
   // 6. Main 60+ FPS Animation Loop
   let lastNow = performance.now();
+  let lastSwRender = -1000;
+  const swGl2 = isSoftwareGl && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? gl : null;
+  let swFence: WebGLSync | null = null;
   let elapsedClock = 0;
 
   function tick(now: number): void {
     requestAnimationFrame(tick);
+    // On CPU software rasterizers (SwiftShader/llvmpipe), never queue Frame N+1 until Frame N
+    // actually finishes rasterizing (non-blocking 0ns WebGL2 fenceSync -> max 1 frame in flight,
+    // zero GPU-process backlog, instant compositor responsiveness!). Hardware GPUs bypass completely.
+    if (isSoftwareGl) {
+      if (swFence && swGl2) {
+        const status = swGl2.clientWaitSync(swFence, 0, 0);
+        if (status === swGl2.TIMEOUT_EXPIRED) return;
+        swGl2.deleteSync(swFence);
+        swFence = null;
+        // Yield one compositor VSync right after software frame completion so the browser
+        // can present cleanly without back-to-back CPU GPU-process saturation!
+        lastSwRender = now;
+        return;
+      } else if (now - lastSwRender < (swGl2 ? 32 : 450)) {
+        return;
+      }
+      lastSwRender = now;
+    }
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
     elapsedClock += dt;
@@ -732,6 +759,10 @@ async function boot(): Promise<void> {
       monsterRig.update(sim.monster, elapsedClock, dt, 0);
     }
 
+    // Modulate cold midnight HemisphereLight during lightning flashes (ZERO extra directional-light shader cost!)
+    hemi.intensity = 0.055 + sim.lightningIntensity * 0.85;
+    hemi.color.setHex(sim.lightningIntensity > 0.05 ? 0x9ec4ff : 0x283a5c);
+
     // Update First-Person Viewmodels & Dynamic World Objects
     const showFp = sim.mode === 'playing' && jumpscareTimer <= 0;
     const surgeDip = sim.flashlightSurgeTimer > 0 ? Math.min(1, sim.flashlightSurgeTimer / 0.5) : 0;
@@ -763,6 +794,10 @@ async function boot(): Promise<void> {
       lightning: sim.lightningIntensity,
       exposure: jumpscareTimer > 0 ? 1.42 : sim.mode === 'title' ? 1.32 : 1.12,
     });
+    if (swGl2) {
+      swFence = swGl2.fenceSync(swGl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      swGl2.flush();
+    }
   }
 
   requestAnimationFrame(tick);
