@@ -28,6 +28,11 @@ const ELEVENLABS_SFX = {
   shutterGrind: './audio/shutter_grind.mp3',
   gasp: './audio/player_gasp_terror.mp3',
   fuseSpark: './audio/fuse_spark_pickup.mp3',
+  blackout: './audio/blackout_power_down.mp3',
+  phantomBehind: './audio/phantom_behind_ear.mp3',
+  bookSlam: './audio/book_slam_dark.mp3',
+  crawlScrape: './audio/monster_crawl_scrape.mp3',
+  thunder: './audio/thunder_distant.mp3',
 } as const;
 
 export type SfxKey = keyof typeof ELEVENLABS_SFX;
@@ -331,6 +336,36 @@ export class ArchiveAudioEngine {
       src.start(now, offset);
     }
     return true;
+  }
+
+  /** Heavy industrial breaker power-down clunk + eerie descending hum as archive lights die! */
+  playBlackoutSurge(): void {
+    this.playSample('blackout', { volume: 0.92, reverbSend: 0.55 });
+  }
+
+  /** Bone-chilling ghostly whisper brushed directly behind the player's left or right ear! */
+  playPhantomBehindEar(relX: number): void {
+    const pan = relX >= 0 ? 0.88 : -0.88;
+    this.playSample('phantomBehind', { volume: 0.88, pan, rate: 0.92 + Math.random() * 0.14, reverbSend: 0.25 });
+  }
+
+  /** Startling heavy leather book slamming down an echoing dark stack aisle! */
+  playBookSlam(relX: number, dist: number): void {
+    const pan = Math.max(-0.9, Math.min(0.9, relX / Math.max(1.8, dist)));
+    const atten = Math.max(0.28, Math.min(1.0, 1.15 - dist * 0.065));
+    this.playSample('bookSlam', { volume: 0.86 * atten, pan, rate: 0.90 + Math.random() * 0.16, reverbSend: 0.72 });
+  }
+
+  /** Long dry skeletal fingernails scraping down mahogany bookcases in the dark! */
+  playCrawlScrape(relX: number, dist: number): void {
+    const pan = Math.max(-0.9, Math.min(0.9, relX / Math.max(1.8, dist)));
+    const atten = Math.max(0.26, Math.min(1.0, 1.12 - dist * 0.07));
+    this.playSample('crawlScrape', { volume: 0.82 * atten, pan, rate: 0.92 + Math.random() * 0.16, reverbSend: 0.60 });
+  }
+
+  /** Deep rolling distant midnight thunder outside the gothic north windows! */
+  playDistantThunder(): void {
+    this.playSample('thunder', { volume: 0.62, rate: 0.88 + Math.random() * 0.14, reverbSend: 0.45, lowpassHz: 1800 });
   }
 
   /**

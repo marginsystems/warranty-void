@@ -113,6 +113,36 @@ const SOUNDS = [
     prompt_influence: 0.55,
     text: 'Heavy rusted industrial corrugated steel security shutter grinding loudly with chains and electric motor rattling as it rises open',
   },
+  {
+    file: 'blackout_power_down.mp3',
+    duration_seconds: 2.6,
+    prompt_influence: 0.6,
+    text: 'Heavy industrial electrical breaker tripping with a loud metallic clunk followed by an eerie descending electrical transformer power down hum fading into silent pitch blackness, horror sound effect',
+  },
+  {
+    file: 'phantom_behind_ear.mp3',
+    duration_seconds: 2.2,
+    prompt_influence: 0.6,
+    text: 'Bone-chilling close raspy ghostly breathy whisper right behind someone ear in a silent dark room, dry sinister cold inhale and unsettling spectral hiss, psychological horror',
+  },
+  {
+    file: 'book_slam_dark.mp3',
+    duration_seconds: 1.8,
+    prompt_influence: 0.55,
+    text: 'Sudden startling heavy antique hardcover book slamming violently onto hollow wooden floorboards down an echoing dark library corridor, horror foley jump startle',
+  },
+  {
+    file: 'monster_crawl_scrape.mp3',
+    duration_seconds: 2.4,
+    prompt_influence: 0.55,
+    text: 'Long dry skeletal fingernails slowly raking and dragging down wooden library bookshelves in dead silence, creepy sinister horror foley',
+  },
+  {
+    file: 'thunder_distant.mp3',
+    duration_seconds: 4.5,
+    prompt_influence: 0.5,
+    text: 'Deep rolling ominous distant midnight thunder rumbling outside tall gothic windows with subtle cold rain against glass, atmospheric gothic horror, no music',
+  },
 ];
 
 async function generateOne(spec) {

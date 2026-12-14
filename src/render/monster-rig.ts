@@ -4,29 +4,69 @@ import type { GaryPose, MonsterKind, MonsterSimState } from '../sim/types.ts';
 import { createGaryNameTagTexture } from './pbr-textures.ts';
 
 /**
- * Injects procedural 3D object-space weathered necrotic flesh/bone mottling, deep rib & tendon
- * crevice occlusion, and rotting cloth decay onto sculpted monster meshes (zero UVs required!).
+ * Injects UV-free 3D organic FBM-noise normal-mapped micro-relief (Mikkelsen surface-gradient bump),
+ * necrotic flesh/bone mottling, frayed burlap blindfold texture, clammy wet blood roughness contrast,
+ * and subtle cold moonlight silhouette rim onto sculpted monster meshes (ZERO checkerboard/grid patterns!).
  */
+const ORGANIC_NOISE_GLSL = /* glsl */ `
+float wvHash31(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+float wvNoise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float n000 = wvHash31(i + vec3(0.0, 0.0, 0.0));
+  float n100 = wvHash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = wvHash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = wvHash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = wvHash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = wvHash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = wvHash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = wvHash31(i + vec3(1.0, 1.0, 1.0));
+  float nx00 = mix(n000, n100, f.x);
+  float nx10 = mix(n010, n110, f.x);
+  float nx01 = mix(n001, n101, f.x);
+  float nx11 = mix(n011, n111, f.x);
+  return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+}
+float wvFbm3(vec3 p) {
+  float v = 0.0;
+  float a = 0.52;
+  for (int i = 0; i < 3; i++) {
+    v += a * wvNoise3(p);
+    p = p * 2.13 + vec3(17.1, 31.7, 11.3);
+    a *= 0.48;
+  }
+  return v;
+}
+`;
+
 function patchHorrorSculptMaterial(
   mat: THREE.MeshStandardMaterial,
   variant: 'gary_bone' | 'lib_cloth' | 'lib_skin' | 'blindfold',
 ): void {
   if (variant === 'gary_bone') {
-    mat.color.setHex(0x8a8272);
-    mat.roughness = 0.90;
-    mat.metalness = 0.02;
+    mat.color.setHex(0x887f6e);
+    mat.roughness = 0.88;
+    mat.metalness = 0.03;
   } else if (variant === 'lib_cloth') {
-    mat.color.setHex(0x111216);
-    mat.roughness = 0.96;
+    mat.color.setHex(0x0f1014);
+    mat.roughness = 0.94;
+    mat.metalness = 0.03;
   } else if (variant === 'lib_skin') {
-    mat.color.setHex(0x948c7a);
-    mat.roughness = 0.85;
+    mat.color.setHex(0x908875);
+    mat.roughness = 0.82;
+    mat.metalness = 0.03;
   } else if (variant === 'blindfold') {
-    mat.color.setHex(0x7e725c);
-    mat.roughness = 0.95;
+    mat.color.setHex(0x7c7058);
+    mat.roughness = 0.92;
+    mat.metalness = 0.02;
   }
 
-  mat.customProgramCacheKey = () => `wv_nightmare_sculpt_${variant}`;
+  mat.customProgramCacheKey = () => `wv_nightmare_sculpt_v4_${variant}`;
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSculptPos;\nvarying vec3 vSculptNorm;')
@@ -38,27 +78,102 @@ function patchHorrorSculptMaterial(
     const mottlingGlsl =
       variant === 'gary_bone' || variant === 'lib_skin'
         ? `
-        // Procedural necrotic mottled dead-skin veins, bruising & hollow rib/socket crevice darkening!
-        float n1 = sin(vSculptPos.x * 29.0 + vSculptPos.y * 23.0) * cos(vSculptPos.z * 27.0 - vSculptPos.y * 17.0);
-        float n2 = sin(vSculptPos.x * 68.0 - vSculptPos.z * 59.0) * cos(vSculptPos.y * 74.0);
-        float vein = smoothstep(0.62, 0.96, abs(sin(vSculptPos.x * 38.0 + n1 * 2.4) * cos(vSculptPos.y * 31.0 + n2 * 1.9)));
-        float underShadow = mix(0.48, 1.0, smoothstep(-0.70, 0.35, vSculptNorm.y));
-        float grime = 0.72 + 0.18 * n1 + 0.09 * n2;
-        vec3 bruise = mix(vec3(0.42, 0.38, 0.36), vec3(0.92, 0.88, 0.80), clamp(grime * underShadow, 0.0, 1.0));
-        bruise = mix(bruise, vec3(0.32, 0.35, 0.42), vein * 0.45);
+        // Organic FBM mummified necrotic flesh, livor bruising, hairline cracks & sunken socket occlusion!
+        float fLo = wvFbm3(vSculptPos * 14.0);
+        float fHi = wvFbm3(vSculptPos * 46.0 + vec3(fLo * 2.4));
+        float crack = smoothstep(0.68, 0.92, abs(fHi * 2.0 - 1.0));
+        float underShadow = mix(0.42, 1.0, smoothstep(-0.72, 0.36, vSculptNorm.y));
+        vec3 bruise = mix(vec3(0.36, 0.32, 0.31), vec3(0.94, 0.89, 0.79), clamp((0.46 + fLo * 0.62) * underShadow, 0.0, 1.0));
+        bruise = mix(bruise, vec3(0.24, 0.27, 0.34), smoothstep(0.54, 0.82, fLo) * 0.44);
+        bruise = mix(bruise, vec3(0.30, 0.10, 0.10), crack * 0.35);
         diffuseColor.rgb *= bruise;
       `
+        : variant === 'blindfold'
+          ? `
+        // Organic frayed dirty linen bandage with soaked dark dried-blood seepage!
+        float fCloth = wvFbm3(vSculptPos * 26.0);
+        float fFine = wvNoise3(vSculptPos * 110.0);
+        float stain = smoothstep(0.44, 0.76, fCloth + (1.0 - abs(vSculptNorm.y)) * 0.16);
+        diffuseColor.rgb *= (0.78 + fFine * 0.24) * mix(vec3(0.86, 0.82, 0.74), vec3(0.36, 0.08, 0.08), stain * 0.66);
+      `
+          : `
+        // Organic dusty moth-eaten Victorian funeral wool shroud (zero regular grid!)
+        float fShroud = wvFbm3(vSculptPos * 9.5);
+        float fDust = wvFbm3(vSculptPos * 34.0);
+        float hemDirt = mix(0.42, 1.0, smoothstep(0.0, 0.78, vSculptPos.y));
+        diffuseColor.rgb *= (0.64 + fShroud * 0.42 + fDust * 0.14) * hemDirt;
+      `;
+
+    const bumpHeightGlsl =
+      variant === 'gary_bone' || variant === 'lib_skin'
+        ? `
+        float bumpH = wvFbm3(vSculptPos * 28.0) * 0.65 + wvNoise3(vSculptPos * 85.0) * 0.35;
+        float bumpStrength = 0.018;
+      `
+        : variant === 'blindfold'
+          ? `
+        float bumpH = wvFbm3(vSculptPos * 42.0) * 0.55 + wvNoise3(vSculptPos * 135.0) * 0.45;
+        float bumpStrength = 0.014;
+      `
+          : `
+        float bumpH = wvFbm3(vSculptPos * 18.0) * 0.70 + wvNoise3(vSculptPos * 58.0) * 0.30;
+        float bumpStrength = 0.014;
+      `;
+
+    const roughnessGlsl =
+      variant === 'gary_bone' || variant === 'lib_skin'
+        ? `
+        float wetSpot = smoothstep(0.52, 0.84, wvFbm3(vSculptPos * 18.0 + vec3(4.2)));
+        roughnessFactor = clamp(roughnessFactor * mix(0.36, 1.0, 1.0 - wetSpot * 0.65), 0.20, 0.96);
+      `
+        : variant === 'blindfold'
+          ? `
+        float bloodWet = smoothstep(0.46, 0.78, wvFbm3(vSculptPos * 26.0));
+        roughnessFactor = clamp(roughnessFactor * mix(0.28, 1.0, 1.0 - bloodWet * 0.70), 0.18, 0.98);
+      `
+          : `
+        float dampCloth = smoothstep(0.35, 0.80, wvFbm3(vSculptPos * 12.0));
+        roughnessFactor = clamp(roughnessFactor * mix(0.68, 1.0, dampCloth), 0.54, 0.98);
+      `;
+
+    const rimGlsl =
+      variant === 'lib_cloth'
+        ? `
+        // Whisper-faint cold moonlight silhouette edge so her tattered outline haunts dark hallways
+        float fresnelRim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.8);
+        outgoingLight += vec3(0.018, 0.026, 0.040) * fresnelRim;
+      `
         : `
-        // Rotting moth-eaten cloth & dried grime variation
-        float n1 = sin(vSculptPos.x * 38.0 + vSculptPos.y * 31.0) * cos(vSculptPos.z * 35.0);
-        float n2 = sin(vSculptPos.y * 92.0 + vSculptPos.x * 53.0);
-        float dirt = mix(0.58, 1.0, smoothstep(0.0, 0.9, vSculptPos.y));
-        diffuseColor.rgb *= (0.80 + 0.14 * n1 + 0.06 * n2) * dirt;
+        float fresnelRim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.4);
+        outgoingLight += vec3(0.024, 0.018, 0.020) * fresnelRim;
       `;
 
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSculptPos;\nvarying vec3 vSculptNorm;')
-      .replace('#include <color_fragment>', `#include <color_fragment>\n${mottlingGlsl}`);
+      .replace('#include <common>', `#include <common>\nvarying vec3 vSculptPos;\nvarying vec3 vSculptNorm;\n${ORGANIC_NOISE_GLSL}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${mottlingGlsl}`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${roughnessGlsl}`)
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          ${bumpHeightGlsl}
+          vec3 surfPos = -vViewPosition;
+          vec3 dPosX = dFdx( surfPos );
+          vec3 dPosY = dFdy( surfPos );
+          float dHx = dFdx( bumpH );
+          float dHy = dFdy( bumpH );
+          vec3 r1 = cross( dPosY, normal );
+          vec3 r2 = cross( normal, dPosX );
+          float det = dot( dPosX, r1 );
+          float absDet = abs( det );
+          if ( absDet > 1e-7 ) {
+            vec3 surfGrad = sign( det ) * ( dHx * r1 + dHy * r2 );
+            normal = normalize( absDet * normal - surfGrad * bumpStrength );
+          }
+        }
+        `,
+      )
+      .replace('#include <opaque_fragment>', `${rimGlsl}\n#include <opaque_fragment>`);
   };
   mat.needsUpdate = true;
 }
@@ -315,18 +430,22 @@ export class MonsterVisualRig {
 
     if (p.body) {
       if (stunned) {
-        p.body.position.y = 0.0;
+        p.body.position.set(0, 0.0, 0);
         p.body.rotation.set(-0.24 + Math.sin(time * 7.0) * 0.09, 0, Math.sin(time * 4.5) * 0.26);
       } else if (distracted) {
         const bopFreq = s.distractKind === 'hold_music' ? 5.2 : 2.2;
-        p.body.position.y = Math.abs(Math.sin(time * bopFreq)) * 0.045;
+        p.body.position.set(0, Math.abs(Math.sin(time * bopFreq)) * 0.045, 0);
         p.body.rotation.set(s.distractKind === 'confetti' ? 0.24 : 0.04, 0, Math.sin(time * bopFreq * 0.5) * 0.14);
       } else if (lurking) {
-        // Eerily leaning sideways as if peering around a dark bookshelf!
+        // Terrifying P.T.-style corner-peeking: cranes entire gaunt torso & head sideways past a bookcase edge!
+        const peekSign = s.twitchSign || 1;
+        const targetPeekX = 0.26 * peekSign;
+        p.body.position.x += (targetPeekX - p.body.position.x) * Math.min(1, dt * 6.5);
         p.body.position.y = Math.sin(time * 1.4) * 0.015;
-        p.body.rotation.set(0.14, 0, 0.18 * s.twitchSign + Math.sin(time * 2.1) * 0.03);
+        p.body.rotation.set(0.18, 0, -0.26 * peekSign + Math.sin(time * 2.1) * 0.025);
       } else {
-        // Unnatural hunched predatory lurch & dragging limp!
+        // Smoothly pull back from corner-peek lean into unnatural hunched predatory limp!
+        p.body.position.x *= Math.exp(-dt * 9.0);
         p.body.position.y = (moving ? Math.abs(limp) * 0.055 : Math.sin(time * 1.6) * 0.015);
         p.body.rotation.set(
           sprinting ? 0.34 + Math.sin(this.walkPhase) * 0.06 : shushing ? -0.10 : 0.11 + limp * 0.04,

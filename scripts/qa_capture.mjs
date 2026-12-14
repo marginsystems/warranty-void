@@ -21,8 +21,12 @@ const browser = await chromium.launch({
 
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
 const errors = [];
+const audio200 = new Set();
 
 page.on('response', (resp) => {
+  if (resp.url().includes('/audio/') && resp.url().endsWith('.mp3') && resp.status() === 200) {
+    audio200.add(resp.url().split('/').pop());
+  }
   if (resp.status() >= 400) {
     console.error(`[http.${resp.status()}]`, resp.url());
     errors.push(`HTTP ${resp.status()} ${resp.url()}`);
@@ -129,6 +133,8 @@ const freezeStats = await page.evaluate(() => new Promise((resolve) => {
     () => { sim.player.x = sim.layout.breakerPanel.interactPos.x; sim.player.z = sim.layout.breakerPanel.interactPos.z; window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); },
     () => { sim.player.flashlightOn = false; },
     () => { window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyF' })); },
+    () => { sim.triggerBlackoutSurge([]); sim.lightningIntensity = 1.0; },
+    () => { sim.blackoutTimer = 0; sim.lightningIntensity = 0; },
   ];
 
   let frameCount = 0;
@@ -165,6 +171,7 @@ await page.screenshot({ path: path.join(OUT, 'cover_raw.png') });
 console.log('[QA] Saved cover_raw.png');
 
 await browser.close();
+console.log(`[QA] ElevenLabs Audio MP3s loaded HTTP 200: ${audio200.size}/24`);
 
 if (errors.length > 0) {
   console.error('[QA] Console/Page errors:', errors);

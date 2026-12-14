@@ -207,6 +207,29 @@ async function boot(): Promise<void> {
           audio.playHorrorSpotSting(r.dist, sim.time);
           break;
         }
+        case 'blackout_surge': {
+          audio.playBlackoutSurge();
+          break;
+        }
+        case 'lightning_flash': {
+          audio.playDistantThunder();
+          break;
+        }
+        case 'hallway_fakeout': {
+          const r = relOf(ev.x ?? p.x, ev.z ?? p.z);
+          if (ev.label === 'phantom_whisper') {
+            audio.playPhantomBehindEar(r.relX);
+          } else if (ev.label === 'book_slam') {
+            audio.playBookSlam(r.relX, r.dist);
+          } else if (ev.label === 'claw_scrape') {
+            audio.playCrawlScrape(r.relX, r.dist);
+          } else if (ev.label === 'shadow_dart') {
+            const sign = ev.radius ?? 1;
+            worldObjects.triggerPhantomDart(ev.x ?? p.x, ev.z ?? p.z, rightX * sign, rightZ * sign);
+            audio.playLightFlickerBuzz(r.relX, r.dist);
+          }
+          break;
+        }
         case 'flashlight_smack':
           audio.playFlashlightSmack();
           worldObjects.spawnSoundRing(ev.x ?? p.x, ev.z ?? p.z, 0xffcc40, 2.8);
@@ -705,8 +728,9 @@ async function boot(): Promise<void> {
 
     // Update First-Person Viewmodels & Dynamic World Objects
     const showFp = sim.mode === 'playing' && jumpscareTimer <= 0;
-    viewmodels.update(sim.player, elapsedClock, dt, showFp, rawDanger);
-    worldObjects.update(sim, exitSignMat, lampBulbs, elapsedClock, dt);
+    const surgeDip = sim.flashlightSurgeTimer > 0 ? Math.min(1, sim.flashlightSurgeTimer / 0.5) : 0;
+    viewmodels.update(sim.player, elapsedClock, dt, showFp, rawDanger, surgeDip);
+    worldObjects.update(sim, exitSignMat, lampBulbs, elapsedClock, dt, sim.lightningIntensity);
 
     const pulse = 0.72 + 0.28 * Math.sin(elapsedClock * (3.8 + rawDanger * 10.0));
     const danger = Math.min(1, rawDanger * pulse + scareAmount * 0.75);
@@ -730,6 +754,7 @@ async function boot(): Promise<void> {
       scare: scareAmount,
       blink: blinkShutter,
       flash: flashWhiteout,
+      lightning: sim.lightningIntensity,
       exposure: jumpscareTimer > 0 ? 1.42 : sim.mode === 'title' ? 1.32 : 1.12,
     });
   }

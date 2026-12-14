@@ -222,22 +222,26 @@ export class FirstPersonViewmodels {
     this.leftHand.add(flash);
     this.leftHand.position.set(-0.27, -0.23, -0.45);
 
-    // Silky Fresnel-faded volumetric dust beam cone (ZERO hard geometric cone edge!)
-    const coneGeo = new THREE.CylinderGeometry(0.045, 1.35, 5.8, 28, 1, true);
-    coneGeo.translate(0, -2.9, 0);
+    // Volumetric swirling-dust horror flashlight beam cone (3D noise haze + shimmering dust motes + Fresnel falloff!)
+    const coneGeo = new THREE.CylinderGeometry(0.048, 1.55, 6.8, 32, 1, true);
+    coneGeo.translate(0, -3.4, 0);
     coneGeo.rotateX(Math.PI * 0.5);
     this.beamMat = new THREE.ShaderMaterial({
       uniforms: {
-        uColor: { value: new THREE.Color(0xffe7c2) },
-        uOpacity: { value: 0.072 },
+        uColor: { value: new THREE.Color(0xffe6bc) },
+        uOpacity: { value: 0.115 },
+        uTime: { value: 0.0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
         varying vec3 vNormalView;
         varying vec3 vViewPos;
+        varying vec3 vWorldPos;
         void main() {
           vUv = uv;
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vec4 mvPos = viewMatrix * wp;
           vViewPos = -mvPos.xyz;
           vNormalView = normalize(normalMatrix * normal);
           gl_Position = projectionMatrix * mvPos;
@@ -246,16 +250,26 @@ export class FirstPersonViewmodels {
       fragmentShader: /* glsl */ `
         uniform vec3 uColor;
         uniform float uOpacity;
+        uniform float uTime;
         varying vec2 vUv;
         varying vec3 vNormalView;
         varying vec3 vViewPos;
+        varying vec3 vWorldPos;
         void main() {
           vec3 V = normalize(vViewPos);
           vec3 N = normalize(vNormalView);
-          float edgeSoft = pow(abs(dot(N, V)), 2.5);
-          float nearFade = smoothstep(1.0, 0.84, vUv.y);
-          float farFade = smoothstep(0.0, 0.72, vUv.y);
-          float alpha = edgeSoft * nearFade * farFade * uOpacity;
+          float edgeSoft = pow(abs(dot(N, V)), 2.35);
+          float nearFade = smoothstep(1.0, 0.85, vUv.y);
+          float farFade = smoothstep(0.0, 0.78, vUv.y);
+
+          // World-locked turbulent archive smoke & floating dust haze caught inside the beam!
+          vec3 p = vWorldPos * 1.45 + vec3(uTime * 0.16, -uTime * 0.11, uTime * 0.13);
+          float wisp1 = 0.5 + 0.5 * sin(p.x * 2.1 + cos(p.z * 1.9 + uTime * 0.4)) * cos(p.y * 2.4 - p.x * 1.3);
+          float wisp2 = 0.5 + 0.5 * sin(p.z * 3.7 - p.y * 2.9 + uTime * 0.55) * cos(p.x * 3.3);
+          float dustFlecks = smoothstep(0.84, 0.99, sin(vWorldPos.x * 21.0 + uTime * 0.7) * cos(vWorldPos.y * 19.0 - uTime * 0.5) * sin(vWorldPos.z * 23.0));
+          float haze = 0.52 + 0.36 * wisp1 + 0.24 * wisp2 + 0.45 * dustFlecks;
+
+          float alpha = edgeSoft * nearFade * farFade * haze * uOpacity;
           gl_FragColor = vec4(uColor, alpha);
         }
       `,
@@ -297,15 +311,16 @@ export class FirstPersonViewmodels {
     const goboTex = new THREE.CanvasTexture(goboCanvas);
     goboTex.colorSpace = THREE.SRGBColorSpace;
 
-    // Tight, claustrophobic high-contrast horror SpotLight! (NEVER toggle .visible — modulate intensity only!)
-    this.spotLight = new THREE.SpotLight(0xffe9c4, 28.0, 22.0, Math.PI * 0.21, 0.58, 1.6);
+    // Tight, claustrophobic high-contrast 2048px soft-shadow horror SpotLight! (NEVER toggle .visible — modulate intensity only!)
+    this.spotLight = new THREE.SpotLight(0xffe7be, 31.0, 23.0, Math.PI * 0.215, 0.56, 1.55);
     this.spotLight.map = goboTex;
     this.spotLight.castShadow = true;
-    this.spotLight.shadow.mapSize.set(1024, 1024);
+    this.spotLight.shadow.mapSize.set(2048, 2048);
     this.spotLight.shadow.camera.near = 0.25;
-    this.spotLight.shadow.camera.far = 22.0;
-    this.spotLight.shadow.bias = -0.0005;
-    this.spotLight.shadow.normalBias = 0.02;
+    this.spotLight.shadow.camera.far = 23.0;
+    this.spotLight.shadow.bias = -0.00035;
+    this.spotLight.shadow.normalBias = 0.018;
+    this.spotLight.shadow.radius = 2.6;
     this.spotLight.position.set(-0.18, -0.12, -0.25);
     this.spotTarget.position.set(0, -0.02, -6.0);
     camera.add(this.spotLight);
@@ -725,11 +740,12 @@ export class FirstPersonViewmodels {
     return { group: g, pullRing };
   }
 
-  update(player: PlayerSimState, time: number, dt: number, visible: boolean, danger = 0): void {
+  update(player: PlayerSimState, time: number, dt: number, visible: boolean, danger = 0, surgeDip = 0): void {
     this.root.visible = visible;
     // CRITICAL: Keep spotLight & fillLight ALWAYS .visible = true so Three.js NEVER recompiles
     // WebGL2 shaders when flashlight dies, smacks back on, or shifts start/end!
-    const flPower = visible && player.flashlightOn ? player.flashlightFlicker : 0;
+    const surgeFactor = surgeDip > 0.01 ? (Math.sin(time * 68.0) > -0.1 ? 1.0 - surgeDip * 0.72 : 0.08) : 1.0;
+    const flPower = visible && player.flashlightOn ? player.flashlightFlicker * surgeFactor : 0;
 
     // Smooth camera mouse sway + panicked adrenaline hand tremor when monster is near!
     let dyaw = player.yaw - this.lastYaw;
@@ -769,11 +785,12 @@ export class FirstPersonViewmodels {
 
     // Trembling spotlight target makes the horror beam visibly shake in your hands when terrified!
     this.spotTarget.position.set(tremX * 14.0, -0.02 + tremY * 14.0, -6.0);
-    this.spotLight.intensity = 28.0 * flPower;
-    this.fillLight.intensity = 0.28 * flPower;
+    this.spotLight.intensity = 31.0 * flPower;
+    this.fillLight.intensity = 0.26 * flPower;
     this.beamCone.visible = visible && flPower > 0.05;
-    this.beamMat.uniforms.uOpacity.value = 0.088 * flPower;
-    this.filamentMat.emissiveIntensity = 3.2 * flPower;
+    this.beamMat.uniforms.uOpacity.value = (0.115 + danger * 0.03) * flPower;
+    this.beamMat.uniforms.uTime.value = time;
+    this.filamentMat.emissiveIntensity = 3.4 * flPower;
     this.glassMat.opacity = 0.16 + 0.14 * flPower;
 
     // -------------------------------------------------------------

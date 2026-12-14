@@ -108,6 +108,13 @@ export class WarrantyVoidSim {
 
   shutterOpen = false;
   shutterProgress = 0; // 0..1 sliding open
+  blackoutTimer = 0; // >0 means monster killed wing lighting into pitch blackout!
+  flashlightSurgeTimer = 0; // >0 means temporary electromagnetic interference dip on flashlight
+  lightningIntensity = 0; // 0..1 midnight storm flash outside north gothic windows
+  private blackoutCooldown = 14.0;
+  private fakeoutCooldown = 15.0;
+  private lightningCooldown = 19.0;
+  private lightningPhase = 0;
   phoneActiveTimer = 0;
   phoneCooldown = 0;
   phonePulseTimer = 0;
@@ -147,6 +154,13 @@ export class WarrantyVoidSim {
     this.time = 0;
     this.shutterOpen = false;
     this.shutterProgress = 0;
+    this.blackoutTimer = 0;
+    this.flashlightSurgeTimer = 0;
+    this.lightningIntensity = 0;
+    this.blackoutCooldown = 12.0;
+    this.fakeoutCooldown = 14.0;
+    this.lightningCooldown = 18.0;
+    this.lightningPhase = 0;
     this.phoneActiveTimer = 0;
     this.phoneCooldown = 0;
     this.phonePulseTimer = 0;
@@ -605,9 +619,109 @@ export class WarrantyVoidSim {
     this.stepProjectiles(clampedDt, events);
     this.stepConfettiZones();
     this.stepMonster(clampedDt, events);
+    this.stepHorrorDirector(clampedDt, events);
     this.stepShutterAndWin(clampedDt, events);
 
     return events;
+  }
+
+  /**
+   * Psychological Horror Director:
+   * - Supernatural Light-Killing Blackouts when the monster closes in or surges into a hunt
+   * - Hallway Fakeouts (phantom whispers behind your ear, heavy book slams, claw scrapes, darting shadows)
+   *   when exploring quietly far from the real monster (never unfairly confusing during a live chase!)
+   * - Distant Midnight Lightning Double-Flashes & Rolling Thunder through the North Gothic Windows!
+   */
+  private stepHorrorDirector(dt: number, events: SimEvent[]): void {
+    this.blackoutTimer = Math.max(0, this.blackoutTimer - dt);
+    this.flashlightSurgeTimer = Math.max(0, this.flashlightSurgeTimer - dt);
+    this.blackoutCooldown = Math.max(0, this.blackoutCooldown - dt);
+    this.fakeoutCooldown = Math.max(0, this.fakeoutCooldown - dt);
+    this.lightningCooldown = Math.max(0, this.lightningCooldown - dt);
+
+    // 1. Lightning double-flash envelope (sharp cold flash -> brief dark -> secondary after-flash -> fade!)
+    if (this.lightningPhase > 0) {
+      this.lightningPhase = Math.max(0, this.lightningPhase - dt);
+      const t = 1.0 - this.lightningPhase / 0.72;
+      const p1 = Math.exp(-Math.pow((t - 0.12) / 0.06, 2));
+      const p2 = 0.72 * Math.exp(-Math.pow((t - 0.34) / 0.09, 2));
+      this.lightningIntensity = Math.min(1, p1 + p2);
+    } else {
+      this.lightningIntensity = 0;
+      if (this.lightningCooldown <= 0) {
+        this.lightningCooldown = 26.0 + this.rand() * 20.0;
+        this.lightningPhase = 0.72;
+        events.push({ type: 'lightning_flash', x: 0, z: -8.0 });
+      }
+    }
+
+    const dist = Math.hypot(this.player.x - this.monster.x, this.player.z - this.monster.z);
+
+    // 2. Supernatural Light-Killing Blackout Surge when monster stalks close (< 9.5m) or chases!
+    const hunting =
+      (this.monster.kind === 'librarian' &&
+        (this.monster.librarianState === 'CHASE' || this.monster.librarianState === 'INVESTIGATE_SPRINT')) ||
+      (this.monster.kind === 'gary' && !this.monster.observedByPlayer && dist < 8.5);
+    if (this.blackoutCooldown <= 0 && this.blackoutTimer <= 0 && (hunting || dist < 9.2)) {
+      this.triggerBlackoutSurge(events);
+    }
+
+    // 3. Psychological Hallway Fakeouts when player is exploring quietly and real monster is > 7.2m away!
+    if (this.fakeoutCooldown <= 0 && dist > 7.2 && this.monster.stunTimer <= 0) {
+      this.fakeoutCooldown = 16.0 + this.rand() * 11.0;
+      const p = this.player;
+      const fx = -Math.sin(p.yaw);
+      const fz = -Math.cos(p.yaw);
+      const rx = Math.cos(p.yaw);
+      const rz = -Math.sin(p.yaw);
+      const side = this.rand() < 0.5 ? -1 : 1;
+      const roll = this.rand();
+
+      if (roll < 0.30) {
+        // Phantom ghostly whisper right behind your left/right ear!
+        events.push({
+          type: 'hallway_fakeout',
+          label: 'phantom_whisper',
+          x: p.x - fx * 0.9 + rx * side * 0.85,
+          z: p.z - fz * 0.9 + rz * side * 0.85,
+        });
+        this.flashlightSurgeTimer = Math.max(this.flashlightSurgeTimer, 0.35);
+      } else if (roll < 0.58) {
+        // Sudden heavy hardcover book slam echoing down an adjacent dark stack!
+        events.push({
+          type: 'hallway_fakeout',
+          label: 'book_slam',
+          x: p.x + fx * 3.5 + rx * side * 5.2,
+          z: p.z + fz * 3.5 + rz * side * 5.2,
+        });
+      } else if (roll < 0.80) {
+        // Long skeletal fingernails raking across dark mahogany shelves nearby!
+        events.push({
+          type: 'hallway_fakeout',
+          label: 'claw_scrape',
+          x: p.x + rx * side * 4.0 + fx * 1.5,
+          z: p.z + rz * side * 4.0 + fz * 1.5,
+        });
+      } else {
+        // Brief darting pitch-black shadow silhouette flashing across the corridor ahead!
+        events.push({
+          type: 'hallway_fakeout',
+          label: 'shadow_dart',
+          x: p.x + fx * 5.6,
+          z: p.z + fz * 5.6,
+          radius: side, // carry horizontal dart direction sign
+        });
+        this.flashlightSurgeTimer = Math.max(this.flashlightSurgeTimer, 0.42);
+      }
+    }
+  }
+
+  /** Triggers a supernatural electrical blackout killing archive lamps for 5s and flickering the flashlight! */
+  triggerBlackoutSurge(events: SimEvent[]): void {
+    this.blackoutTimer = 5.0;
+    this.flashlightSurgeTimer = 0.85;
+    this.blackoutCooldown = 26.0 + this.rand() * 14.0;
+    events.push({ type: 'blackout_surge', x: this.monster.x, z: this.monster.z });
   }
 
   private stepPlayer(dt: number, input: PlayerInput, events: SimEvent[]): void {
@@ -860,12 +974,21 @@ export class WarrantyVoidSim {
       }
     }
 
-    // Check flashlight sighting shock sting + composure drain up close!
+    // Check flashlight sighting shock sting + corner-peek ambush reaction + composure drain up close!
     const seeingLib = this.isPointObservedByPlayer(m.x, m.z, p.flashlightOn ? 11.5 : 4.5);
     const distToPlayer = Math.hypot(p.x - m.x, p.z - m.z);
     if (seeingLib && !m.wasObservedLastFrame && distToPlayer < 11.0 && m.spotCooldown <= 0) {
       m.spotCooldown = 7.5;
       events.push({ type: 'monster_spot', x: m.x, z: m.z });
+      // If caught corner-peeking in your flashlight beam, she violently snaps her neck and kills the lights!
+      if (m.lurkPauseTimer > 0) {
+        m.lurkPauseTimer = 0;
+        m.twitchImpulse = 1.0;
+        events.push({ type: 'monster_neck_crack', x: m.x, z: m.z });
+        if (this.blackoutCooldown <= 8.0 && this.blackoutTimer <= 0) {
+          this.triggerBlackoutSurge(events);
+        }
+      }
     }
     m.observedByPlayer = seeingLib;
     m.wasObservedLastFrame = seeingLib;
@@ -996,8 +1119,10 @@ export class WarrantyVoidSim {
           m.targetPos = { x: wp.x, z: wp.z };
           m.path = this.nav.findPath(m.x, m.z, wp.x, wp.z);
           m.pathIndex = 0;
-          if (this.rand() < 0.35 && distToPlayer > 5.0) {
-            m.lurkPauseTimer = 1.1 + this.rand() * 0.9;
+          if (!seeingLib && this.rand() < 0.45 && distToPlayer > 3.5 && distToPlayer < 14.0) {
+            // Corner-peek ambush pause: leans sideways around bookcase edge listening for you!
+            m.lurkPauseTimer = 1.6 + this.rand() * 1.4;
+            m.twitchSign = this.rand() < 0.5 ? -1 : 1;
           }
         }
         // Unnatural asymmetric jerky limp-surge cadence (NOT smooth robotic sliding!)

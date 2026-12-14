@@ -144,8 +144,17 @@ export class WorldDynamicObjects {
   private soundRingCursor = 0;
   private readonly ringGeo = new THREE.RingGeometry(0.84, 1.0, 32);
 
-  // Floating atmospheric dust motes
+  // Floating atmospheric dust motes + creeping floor mist + moonlight shafts + lightning + phantom shadow apparition
   private readonly dustPoints: THREE.Points;
+  private readonly mistSprites: Array<{ sprite: THREE.Sprite; baseX: number; baseZ: number; phase: number; speed: number }> = [];
+  private readonly moonShaftMats: THREE.MeshBasicMaterial[] = [];
+  private readonly lightningLight: THREE.DirectionalLight;
+  private readonly sconceGlobeMats: THREE.MeshStandardMaterial[] = [];
+  private readonly phantomGroup: THREE.Group;
+  private phantomTimer = 0;
+  private phantomDuration = 0.42;
+  private readonly phantomStart = new THREE.Vector3();
+  private readonly phantomEnd = new THREE.Vector3();
 
   constructor(layout: LayoutData) {
     this.ringGeo.rotateX(-Math.PI * 0.5);
@@ -516,6 +525,226 @@ export class WorldDynamicObjects {
     });
     this.dustPoints = new THREE.Points(moteGeo, moteMat);
     this.group.add(this.dustPoints);
+
+    // -------------------------------------------------------------
+    // 9. CREEPING GOTHIC FLOOR MIST, COBWEBS, CLAW SCRATCHES & MOONLIGHT SHAFTS
+    // -------------------------------------------------------------
+    this.buildGothicHorrorAtmosphere(layout);
+
+    // Permanent cold-blue midnight lightning directional light (intensity modulated 0..4.2 -> ZERO shader recompiles!)
+    this.lightningLight = new THREE.DirectionalLight(0x98c2ff, 0.0);
+    this.lightningLight.position.set(0.0, 5.2, -13.5);
+    this.group.add(this.lightningLight);
+
+    // Phantom hallway dart silhouette (tall pitch-black shadow that darts briefly across a doorway during fakeouts!)
+    this.phantomGroup = new THREE.Group();
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x020204,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    const pBody = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.34, 1.95, 10), shadowMat);
+    pBody.position.y = 1.02;
+    const pHead = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), shadowMat);
+    pHead.scale.set(0.85, 1.25, 0.9);
+    pHead.position.y = 2.18;
+    this.phantomGroup.add(pBody, pHead);
+    this.phantomGroup.visible = false;
+    this.group.add(this.phantomGroup);
+  }
+
+  private buildGothicHorrorAtmosphere(layout: LayoutData): void {
+    // 9A. Soft drifting ankle-height gothic floor mist sprites (16 soft radial wisps)
+    const mistCanvas = document.createElement('canvas');
+    mistCanvas.width = 128;
+    mistCanvas.height = 128;
+    const mc = mistCanvas.getContext('2d')!;
+    const mg = mc.createRadialGradient(64, 64, 6, 64, 64, 62);
+    mg.addColorStop(0.0, 'rgba(130, 152, 184, 0.34)');
+    mg.addColorStop(0.45, 'rgba(92, 110, 138, 0.16)');
+    mg.addColorStop(1.0, 'rgba(50, 62, 82, 0.0)');
+    mc.fillStyle = mg;
+    mc.fillRect(0, 0, 128, 128);
+    const mistTex = new THREE.CanvasTexture(mistCanvas);
+
+    const mistSpots: Array<[number, number]> = [
+      [-8.2, 2.2], [-8.0, -3.4], [-4.8, 1.0], [-4.5, -2.5], [-1.8, 3.8], [1.8, 3.8],
+      [-2.2, -1.2], [2.2, -1.2], [0.0, 0.8], [4.6, 1.2], [4.8, -2.4], [8.0, 2.0],
+      [8.2, -3.2], [-3.0, -6.2], [3.0, -6.2], [0.0, 6.2],
+    ];
+    for (let i = 0; i < mistSpots.length; i++) {
+      const [mx, mz] = mistSpots[i];
+      const mat = new THREE.SpriteMaterial({
+        map: mistTex,
+        color: 0x8ea4c2,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+      });
+      const sp = new THREE.Sprite(mat);
+      sp.position.set(mx, 0.36 + (i % 3) * 0.09, mz);
+      sp.scale.set(3.4 + (i % 3) * 0.8, 1.15 + (i % 2) * 0.35, 1);
+      this.group.add(sp);
+      this.mistSprites.push({
+        sprite: sp,
+        baseX: mx,
+        baseZ: mz,
+        phase: i * 1.17,
+        speed: 0.22 + (i % 4) * 0.05,
+      });
+    }
+
+    // 9B. Lit Delicate Dusty Cobweb Corner Wisps (only shimmer faintly when your flashlight sweeps high!)
+    const webCanvas = document.createElement('canvas');
+    webCanvas.width = 256;
+    webCanvas.height = 256;
+    const wc = webCanvas.getContext('2d')!;
+    wc.clearRect(0, 0, 256, 256);
+    // Soft dusty cobweb corner haze
+    const wg = wc.createRadialGradient(18, 18, 8, 24, 24, 195);
+    wg.addColorStop(0.0, 'rgba(185, 190, 200, 0.32)');
+    wg.addColorStop(0.45, 'rgba(160, 168, 180, 0.14)');
+    wg.addColorStop(1.0, 'rgba(140, 148, 160, 0.0)');
+    wc.fillStyle = wg;
+    wc.fillRect(0, 0, 256, 256);
+    wc.strokeStyle = 'rgba(200, 206, 214, 0.34)';
+    wc.lineWidth = 0.9;
+    for (let s = 0; s < 11; s++) {
+      const ang = (s / 10) * Math.PI * 0.50;
+      const len = 155 + Math.sin(s * 2.7) * 45;
+      wc.beginPath();
+      wc.moveTo(0, 0);
+      wc.quadraticCurveTo(Math.cos(ang + 0.05) * len * 0.5, Math.sin(ang + 0.05) * len * 0.5, Math.cos(ang) * len, Math.sin(ang) * len);
+      wc.stroke();
+    }
+    for (let r = 24; r < 165; r += 22) {
+      wc.beginPath();
+      for (let s = 0; s <= 10; s++) {
+        const ang = (s / 10) * Math.PI * 0.50;
+        const sag = r * (0.94 + 0.09 * Math.sin(s * 3.1 + r * 0.1));
+        const x = Math.cos(ang) * sag;
+        const y = Math.sin(ang) * sag;
+        if (s === 0) wc.moveTo(x, y);
+        else wc.lineTo(x, y);
+      }
+      wc.stroke();
+    }
+    const webTex = new THREE.CanvasTexture(webCanvas);
+    const webMat = new THREE.MeshStandardMaterial({
+      map: webTex,
+      roughness: 0.95,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const shelves = layout.obstacles.filter((o) => o.kind === 'shelf');
+    for (const s of shelves) {
+      const web = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.68), webMat);
+      web.position.set(
+        s.x + (s.x < 0 ? s.sx * 0.5 + 0.28 : -s.sx * 0.5 - 0.28),
+        s.h - 0.24,
+        s.z - s.sz * 0.5 + 0.08,
+      );
+      if (s.x > 0) web.rotation.y = Math.PI;
+      this.group.add(web);
+    }
+
+    // 9C. Flashlight-Revealed Jagged Wood Claw Gouges & Dried Blood Splinters (flush on mahogany endcaps!)
+    const scratchCanvas = document.createElement('canvas');
+    scratchCanvas.width = 256;
+    scratchCanvas.height = 256;
+    const sc = scratchCanvas.getContext('2d')!;
+    sc.clearRect(0, 0, 256, 256);
+    for (let k = 0; k < 4; k++) {
+      const x0 = 62 + k * 24 + (k % 2) * 7;
+      const y0 = 38 + k * 11;
+      const x1 = x0 + 38 + (k % 3) * 8;
+      const y1 = 198 + k * 6;
+      // Dark splintered wood groove
+      sc.strokeStyle = 'rgba(18, 9, 6, 0.88)';
+      sc.lineWidth = 4.2 - k * 0.4;
+      sc.lineCap = 'round';
+      sc.beginPath();
+      sc.moveTo(x0, y0);
+      sc.bezierCurveTo(x0 + 12, y0 + 55, x1 - 14, y1 - 50, x1, y1);
+      sc.stroke();
+      // Subtle dried rusted-blood smudge along claw edge (only visible under direct flashlight!)
+      sc.strokeStyle = 'rgba(68, 12, 10, 0.55)';
+      sc.lineWidth = 1.6;
+      sc.beginPath();
+      sc.moveTo(x0 + 2, y0 + 8);
+      sc.bezierCurveTo(x0 + 14, y0 + 60, x1 - 12, y1 - 48, x1 + 1, y1 - 12);
+      sc.stroke();
+    }
+    const scratchTex = new THREE.CanvasTexture(scratchCanvas);
+    const scratchMat = new THREE.MeshStandardMaterial({
+      map: scratchTex,
+      roughness: 0.72,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    for (const s of shelves) {
+      if (s.id === 'shelf_nw' || s.id === 'shelf_ne') {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.56), scratchMat);
+        // Flush on south mahogany endcap face (capGroup at z + sz*0.5 + 0.015, board thickness 0.032 -> front at +0.033)
+        m.position.set(s.x, 1.34, s.z + s.sz * 0.5 + 0.034);
+        this.group.add(m);
+      }
+    }
+
+    // 9D. Three Slanting Cold-Blue Volumetric Moonlight Shafts through North Gothic Windows (flare on Lightning!)
+    const shaftCanvas = document.createElement('canvas');
+    shaftCanvas.width = 128;
+    shaftCanvas.height = 256;
+    const shc = shaftCanvas.getContext('2d')!;
+    const shg = shc.createLinearGradient(0, 0, 0, 256);
+    shg.addColorStop(0.0, 'rgba(130, 178, 255, 0.0)');
+    shg.addColorStop(0.18, 'rgba(130, 178, 255, 0.52)');
+    shg.addColorStop(0.75, 'rgba(90, 138, 215, 0.16)');
+    shg.addColorStop(1.0, 'rgba(60, 100, 175, 0.0)');
+    shc.fillStyle = shg;
+    shc.fillRect(0, 0, 128, 256);
+    // Soft horizontal falloff so edges never look sharp
+    shc.globalCompositeOperation = 'destination-in';
+    const hGrad = shc.createLinearGradient(0, 0, 128, 0);
+    hGrad.addColorStop(0.0, 'rgba(255,255,255,0)');
+    hGrad.addColorStop(0.28, 'rgba(255,255,255,1)');
+    hGrad.addColorStop(0.72, 'rgba(255,255,255,1)');
+    hGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
+    shc.fillStyle = hGrad;
+    shc.fillRect(0, 0, 128, 256);
+    const shaftTex = new THREE.CanvasTexture(shaftCanvas);
+
+    for (const wx of [-4.2, 0.0, 4.2]) {
+      const sMat = new THREE.MeshBasicMaterial({
+        map: shaftTex,
+        color: 0x6f9fe8,
+        transparent: true,
+        opacity: 0.065,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.moonShaftMats.push(sMat);
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 4.6), sMat);
+      plane.position.set(wx, 1.95, -7.2);
+      plane.rotation.x = 0.52;
+      this.group.add(plane);
+    }
+  }
+
+  /** Spawns a brief 0.42s darting shadow apparition across a nearby corridor for psychological fakeouts! */
+  triggerPhantomDart(x: number, z: number, dirX: number, dirZ: number): void {
+    this.phantomStart.set(x - dirX * 1.15, 0, z - dirZ * 1.15);
+    this.phantomEnd.set(x + dirX * 1.45, 0, z + dirZ * 1.45);
+    this.phantomTimer = this.phantomDuration;
+    this.phantomGroup.position.copy(this.phantomStart);
+    this.phantomGroup.visible = true;
   }
 
   private buildHeroCentralWall(matMahogany: THREE.MeshStandardMaterial, matBrass: THREE.MeshStandardMaterial): void {
@@ -603,6 +832,7 @@ export class WorldDynamicObjects {
       emissiveIntensity: 3.4,
       roughness: 0.22,
     });
+    this.sconceGlobeMats.push(matGlobe);
     for (const sx of [-1.42, 1.42]) {
       const backplate = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.025, 16), matBrass);
       backplate.rotation.x = Math.PI * 0.5;
@@ -823,13 +1053,18 @@ export class WorldDynamicObjects {
     lampBulbs: Array<{ mat: THREE.MeshBasicMaterial; pos: THREE.Vector3 }>,
     time: number,
     dt: number,
+    lightningIntensity = 0,
   ): void {
-    // 0. Horror proximity electrical flickering on sconce lights & reading lamp bulbs when monster is nearby!
+    // 0. Horror proximity electrical flickering + SUPERNATURAL BLACKOUT LIGHT-KILLING!
     const mx = sim.monster.x;
     const mz = sim.monster.z;
+    const blackout = sim.blackoutTimer > 0;
     const hallMonsterDist = Math.hypot(mx, mz + 3.5);
-    const hallFlicker =
-      hallMonsterDist < 8.5
+    const hallFlicker = blackout
+      ? Math.sin(time * 72.0) > 0.88
+        ? 0.16
+        : 0.015
+      : hallMonsterDist < 8.5
         ? Math.sin(time * 43.0) * Math.sin(time * 19.3) > -0.22
           ? 0.22 + 0.78 * (hallMonsterDist / 8.5)
           : 0.04
@@ -838,16 +1073,37 @@ export class WorldDynamicObjects {
       this.sconceLights[i].intensity =
         (1.15 + Math.sin(time * 7.2 + i * 2.1) * 0.16 + Math.sin(time * 19.0 + i) * 0.06) * hallFlicker;
     }
+    for (const gm of this.sconceGlobeMats) {
+      gm.emissiveIntensity = 3.2 * hallFlicker;
+    }
 
     for (let i = 0; i < lampBulbs.length; i++) {
       const lb = lampBulbs[i];
       const d = Math.hypot(lb.pos.x - mx, lb.pos.z - mz);
       let f = 1.0;
-      if (d < 7.5) {
+      if (blackout) {
+        f = Math.sin(time * 63.0 + i * 4.1) > 0.90 ? 0.18 : 0.015;
+      } else if (d < 7.5) {
         const sputter = Math.sin(time * 49.0 + i * 3.1) * Math.sin(time * 23.0 + i);
         f = sputter > -0.15 ? 0.25 + 0.75 * (d / 7.5) : 0.03;
       }
       lb.mat.color.setRGB(2.4 * f, 1.55 * f, 0.68 * f);
+    }
+
+    // Midnight lightning flash illuminating north gothic windows & volumetric moonlight shafts!
+    this.lightningLight.intensity = lightningIntensity * 4.2;
+    for (let i = 0; i < this.moonShaftMats.length; i++) {
+      this.moonShaftMats[i].opacity = (blackout ? 0.095 : 0.055) + lightningIntensity * 0.24;
+    }
+
+    // Phantom hallway silhouette dart update
+    if (this.phantomTimer > 0) {
+      this.phantomTimer = Math.max(0, this.phantomTimer - dt);
+      const t = 1 - this.phantomTimer / this.phantomDuration;
+      this.phantomGroup.position.lerpVectors(this.phantomStart, this.phantomEnd, t);
+      if (this.phantomTimer <= 0) {
+        this.phantomGroup.visible = false;
+      }
     }
 
     // 1. Exit Shutter lift animation + Red -> Emerald Green EXIT sign
@@ -1039,8 +1295,14 @@ export class WorldDynamicObjects {
       }
     }
 
-    // 10. Gentle Atmospheric Dust Mote Drift
+    // 10. Gentle Atmospheric Dust Mote & Creeping Floor Mist Drift
     this.dustPoints.position.y = Math.sin(time * 0.35) * 0.08;
     this.dustPoints.rotation.y = time * 0.006;
+    for (const ms of this.mistSprites) {
+      ms.sprite.position.x = ms.baseX + Math.sin(time * ms.speed + ms.phase) * 0.65;
+      ms.sprite.position.z = ms.baseZ + Math.cos(time * ms.speed * 0.8 + ms.phase) * 0.55;
+      (ms.sprite.material as THREE.SpriteMaterial).opacity =
+        (blackout ? 0.20 : 0.13) + Math.sin(time * 0.9 + ms.phase) * 0.03 + lightningIntensity * 0.10;
+    }
   }
 }

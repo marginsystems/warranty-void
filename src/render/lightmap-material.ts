@@ -41,9 +41,28 @@ export function patchCyclesLightmapMaterial(
 
   const prevCompile = mat.onBeforeCompile;
   // CRITICAL: Shared key across all archive materials so WebGL2 compiles ONE program instead of 40!
-  mat.customProgramCacheKey = () => 'wv_cycles_horror_lm_v2';
+  mat.customProgramCacheKey = () => 'wv_cycles_horror_lm_v3';
   mat.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile(shader, renderer);
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vArchiveWorldPos;')
+      .replace(
+        '#include <worldpos_vertex>',
+        '#include <worldpos_vertex>\nvArchiveWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;',
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vArchiveWorldPos;')
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        // Subtle damp aged wood/stone floor gloss patches catching the sweeping flashlight beam!
+        float dampPatch = smoothstep(0.18, 0.84, sin(vArchiveWorldPos.x * 1.35 + vArchiveWorldPos.z * 0.95) * cos(vArchiveWorldPos.z * 1.65 - vArchiveWorldPos.x * 0.72));
+        float lowFloor = 1.0 - smoothstep(0.0, 0.35, vArchiveWorldPos.y);
+        roughnessFactor = clamp(roughnessFactor * mix(1.0, 0.58, dampPatch * lowFloor * 0.85), 0.18, 0.98);
+        `,
+      );
 
     const needle = '#include <lights_fragment_maps>';
     if (shader.fragmentShader.includes(needle)) {
@@ -54,6 +73,11 @@ export function patchCyclesLightmapMaterial(
         #ifdef USE_LIGHTMAP
           // Zero uniform diffuse IBL so Cycles shadows stay pitch-deep and oppressive
           iblIrradiance = vec3( 0.0 );
+
+          // Subtle aged dust-and-grime patina darkening near floor baseboards & upper ceiling corners
+          float cornerDark = mix(0.76, 1.0, smoothstep(0.0, 0.45, vArchiveWorldPos.y))
+                           * mix(0.82, 1.0, smoothstep(3.9, 3.0, vArchiveWorldPos.y));
+          diffuseColor.rgb *= cornerDark;
 
           vec3 cyclesDiffuse = lightMapIrradiance * RECIPROCAL_PI;
           float lmLum = dot( cyclesDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) );

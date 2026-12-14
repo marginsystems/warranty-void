@@ -1,7 +1,7 @@
 {
   "name": "warranty-void",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "MIT",
   "type": "module",
   "description": "Cycles-baked first-person comedy-horror stealth game where every monster-removal weapon is hilariously defective.",

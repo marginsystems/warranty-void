@@ -276,3 +276,59 @@ test('Surplus Dud Grenade delays 35-48s, stuns monster for 12s (+400), and kills
   assert.equal(sim.mode, 'dead');
   assert.equal(sim.stats.causeOfDeath, 'Forgotten Dud Grenade');
 });
+
+test('Horror Director triggers supernatural blackout surges, lightning flashes, and psychological hallway fakeouts', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  sim.setSeed(77);
+  sim.reset('librarian', 'playing');
+  // Keep monster safely far away (>8m) so hallway fakeouts & lightning fire cleanly without catching player
+  sim.player.x = -8.0;
+  sim.player.z = 5.5;
+  sim.monster.x = 8.0;
+  sim.monster.z = -5.5;
+  sim.monster.stunTimer = 0;
+
+  let sawFakeout = false;
+  let sawLightning = false;
+  for (let i = 0; i < 240; i++) {
+    // Keep monster far away while testing ambient director
+    sim.monster.x = 8.0;
+    sim.monster.z = -5.5;
+    const evs = sim.step(0.1, idleInput(0));
+    for (const e of evs) {
+      if (e.type === 'hallway_fakeout') sawFakeout = true;
+      if (e.type === 'lightning_flash') sawLightning = true;
+    }
+  }
+  assert.ok(sawFakeout, 'Horror Director must fire hallway fakeouts while player explores quietly');
+  assert.ok(sawLightning, 'Horror Director must trigger periodic midnight lightning flashes');
+
+  // Now move monster within close stalking range (<8m) -> triggers supernatural blackout surge!
+  sim.monster.x = -2.0;
+  sim.monster.z = 5.5;
+  let sawBlackout = false;
+  for (let i = 0; i < 40; i++) {
+    const evs = sim.step(0.1, idleInput(0));
+    if (evs.some((e) => e.type === 'blackout_surge')) sawBlackout = true;
+  }
+  assert.ok(sawBlackout, 'Close-range stalking monster must trigger light-killing blackout surge');
+  assert.ok(sim.blackoutTimer > 0, 'Blackout timer must be active after blackout surge');
+});
+
+test('Corner-peeking Librarian reacts immediately with neck-crack and spot sting when caught in flashlight beam', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  sim.reset('librarian', 'playing');
+  sim.player.x = 0.0;
+  sim.player.z = 3.5;
+  sim.player.yaw = 0; // Looking straight North (-Z)
+  sim.monster.x = 0.0;
+  sim.monster.z = -1.5;
+  sim.monster.librarianState = 'PATROL';
+  sim.monster.lurkPauseTimer = 2.5;
+  sim.monster.wasObservedLastFrame = false;
+
+  const evs = sim.step(0.05, idleInput(0));
+  assert.ok(evs.some((e) => e.type === 'monster_spot'), 'Spotting peeking Librarian must fire horror spot sting');
+  assert.ok(evs.some((e) => e.type === 'monster_neck_crack'), 'Caught peeking Librarian must snap her neck');
+  assert.equal(sim.monster.lurkPauseTimer, 0, 'Spotting peeking Librarian breaks her lurk pause');
+});

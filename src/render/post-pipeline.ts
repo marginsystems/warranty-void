@@ -29,6 +29,7 @@ class HorrorFilmPass extends Pass {
         uScare: { value: 0 }, // 0..1 visceral jumpscare trauma glitch
         uBlink: { value: 0 }, // 0..1 eyelid shutter close
         uFlash: { value: 0 }, // 0..1 dud grenade concussive whiteout
+        uLightning: { value: 0 }, // 0..1 cold-blue midnight lightning flash bleed
         uGrain: { value: 0.036 },
       },
       vertexShader: /* glsl */ `
@@ -46,6 +47,7 @@ class HorrorFilmPass extends Pass {
         uniform float uScare;
         uniform float uBlink;
         uniform float uFlash;
+        uniform float uLightning;
         uniform float uGrain;
         varying vec2 vUv;
 
@@ -119,7 +121,8 @@ class HorrorFilmPass extends Pass {
           float g = texture2D(tDiffuse, clamp(uv, 0.001, 0.999)).g;
           float b = texture2D(tDiffuse, clamp(uv - caOff, 0.001, 0.999)).b;
 
-          vec3 hdr = vec3(r, g, b) * uExposure;
+          vec3 hdr = vec3(r, g, b) * (uExposure + uLightning * 0.24);
+          hdr += vec3(0.06, 0.11, 0.22) * uLightning * 0.38;
           vec3 col = agxToneMapping(hdr);
 
           // Concussive Dud Grenade flashbang whiteout
@@ -179,6 +182,7 @@ export interface HorrorPostPipeline {
     scare?: number;
     blink: number;
     flash: number;
+    lightning?: number;
     exposure?: number;
   }) => void;
   setSize: (width: number, height: number, pixelRatio: number) => void;
@@ -216,12 +220,13 @@ export function createHorrorPostPipeline(
   composer.addPass(filmPass);
 
   return {
-    render({ time, danger, scare = 0, blink, flash, exposure = 1.08 }) {
+    render({ time, danger, scare = 0, blink, flash, lightning = 0, exposure = 1.08 }) {
       filmPass.material.uniforms.uTime.value = time;
       filmPass.material.uniforms.uDanger.value = danger;
       filmPass.material.uniforms.uScare.value = scare;
       filmPass.material.uniforms.uBlink.value = blink;
       filmPass.material.uniforms.uFlash.value = flash;
+      filmPass.material.uniforms.uLightning.value = lightning;
       filmPass.material.uniforms.uExposure.value = exposure;
       composer.render();
     },
