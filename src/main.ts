@@ -453,12 +453,14 @@ async function boot(): Promise<void> {
     const manifestRes = await fetch('./archive_manifest.json');
     const manifest = (await manifestRes.json()) as ArchiveManifest;
 
+    // Kick off ElevenLabs audio preload in background so first rendered title frame NEVER stalls on 24 audio fetches!
+    void audio.preloadBuffers();
+
     const [archiveGltf, lightmaps, envHdr] = await Promise.all([
       gltfLoader.loadAsync('./models/archive.glb'),
       loadCyclesLightMaps(manifest, renderer.capabilities.getMaxAnisotropy()),
       hdrLoader.loadAsync('./hdr/env_archive.hdr'),
       monsterRig.load(gltfLoader),
-      audio.preloadBuffers(),
     ]);
 
     const envRT = pmrem.fromEquirectangular(envHdr);
@@ -472,11 +474,15 @@ async function boot(): Promise<void> {
     lampBulbs = refs.lampBulbs;
     scene.add(archiveGltf.scene);
 
-    // Pre-compile ALL WebGL2 shaders & upload GPU resources right now so ZERO runtime stalls occur on pickup/fire!
-    monsterRig.setActiveKind('gary');
-    renderer.compile(scene, camera);
+    // Paint the title scene immediately, then quietly pre-warm Gary shaders after first paint -> instant boot + zero pickup stalls!
     monsterRig.setActiveKind('librarian');
-    renderer.compile(scene, camera);
+    window.setTimeout(() => {
+      if (sim.mode === 'title') {
+        monsterRig.setActiveKind('gary');
+        renderer.compile(scene, camera);
+        monsterRig.setActiveKind('librarian');
+      }
+    }, 350);
 
     assetsReady = true;
     hud.setReady(true);

@@ -18,29 +18,19 @@ float wvNoise3(vec3 p) {
   vec3 i = floor(p);
   vec3 f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
-  float n000 = wvHash31(i + vec3(0.0, 0.0, 0.0));
-  float n100 = wvHash31(i + vec3(1.0, 0.0, 0.0));
-  float n010 = wvHash31(i + vec3(0.0, 1.0, 0.0));
-  float n110 = wvHash31(i + vec3(1.0, 1.0, 0.0));
-  float n001 = wvHash31(i + vec3(0.0, 0.0, 1.0));
-  float n101 = wvHash31(i + vec3(1.0, 0.0, 1.0));
-  float n011 = wvHash31(i + vec3(0.0, 1.0, 1.0));
-  float n111 = wvHash31(i + vec3(1.0, 1.0, 1.0));
-  float nx00 = mix(n000, n100, f.x);
-  float nx10 = mix(n010, n110, f.x);
-  float nx01 = mix(n001, n101, f.x);
-  float nx11 = mix(n011, n111, f.x);
-  return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
-}
-float wvFbm3(vec3 p) {
-  float v = 0.0;
-  float a = 0.52;
-  for (int i = 0; i < 3; i++) {
-    v += a * wvNoise3(p);
-    p = p * 2.13 + vec3(17.1, 31.7, 11.3);
-    a *= 0.48;
-  }
-  return v;
+  return mix(
+    mix(
+      mix(wvHash31(i), wvHash31(i + vec3(1.0, 0.0, 0.0)), f.x),
+      mix(wvHash31(i + vec3(0.0, 1.0, 0.0)), wvHash31(i + vec3(1.0, 1.0, 0.0)), f.x),
+      f.y
+    ),
+    mix(
+      mix(wvHash31(i + vec3(0.0, 0.0, 1.0)), wvHash31(i + vec3(1.0, 0.0, 1.0)), f.x),
+      mix(wvHash31(i + vec3(0.0, 1.0, 1.0)), wvHash31(i + vec3(1.0, 1.0, 1.0)), f.x),
+      f.y
+    ),
+    f.z
+  );
 }
 `;
 
@@ -66,7 +56,7 @@ function patchHorrorSculptMaterial(
     mat.metalness = 0.02;
   }
 
-  mat.customProgramCacheKey = () => `wv_nightmare_sculpt_v4_${variant}`;
+  mat.customProgramCacheKey = () => `wv_nightmare_sculpt_v5_${variant}`;
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSculptPos;\nvarying vec3 vSculptNorm;')
@@ -75,71 +65,67 @@ function patchHorrorSculptMaterial(
         '#include <begin_vertex>\nvSculptPos = position;\nvSculptNorm = normalize(normal);',
       );
 
+    // Fast 2-octave organic 3D noise evaluated ONCE and shared across albedo, bump normal & roughness!
+    const noiseSetup =
+      variant === 'gary_bone' || variant === 'lib_skin'
+        ? `
+        float wvNLo = wvNoise3(vSculptPos * 16.0);
+        float wvNHi = wvNoise3(vSculptPos * 52.0 + vec3(wvNLo * 1.8));
+      `
+        : variant === 'blindfold'
+          ? `
+        float wvNLo = wvNoise3(vSculptPos * 28.0);
+        float wvNHi = wvNoise3(vSculptPos * 96.0 + vec3(wvNLo * 1.2));
+      `
+          : `
+        float wvNLo = wvNoise3(vSculptPos * 11.0);
+        float wvNHi = wvNoise3(vSculptPos * 40.0 + vec3(wvNLo * 1.4));
+      `;
+
     const mottlingGlsl =
       variant === 'gary_bone' || variant === 'lib_skin'
         ? `
-        // Organic FBM mummified necrotic flesh, livor bruising, hairline cracks & sunken socket occlusion!
-        float fLo = wvFbm3(vSculptPos * 14.0);
-        float fHi = wvFbm3(vSculptPos * 46.0 + vec3(fLo * 2.4));
-        float crack = smoothstep(0.68, 0.92, abs(fHi * 2.0 - 1.0));
+        ${noiseSetup}
+        float crack = smoothstep(0.66, 0.94, abs(wvNHi * 2.0 - 1.0));
         float underShadow = mix(0.42, 1.0, smoothstep(-0.72, 0.36, vSculptNorm.y));
-        vec3 bruise = mix(vec3(0.36, 0.32, 0.31), vec3(0.94, 0.89, 0.79), clamp((0.46 + fLo * 0.62) * underShadow, 0.0, 1.0));
-        bruise = mix(bruise, vec3(0.24, 0.27, 0.34), smoothstep(0.54, 0.82, fLo) * 0.44);
-        bruise = mix(bruise, vec3(0.30, 0.10, 0.10), crack * 0.35);
+        vec3 bruise = mix(vec3(0.36, 0.32, 0.31), vec3(0.94, 0.89, 0.79), clamp((0.46 + wvNLo * 0.62) * underShadow, 0.0, 1.0));
+        bruise = mix(bruise, vec3(0.24, 0.27, 0.34), smoothstep(0.54, 0.84, wvNLo) * 0.44);
+        bruise = mix(bruise, vec3(0.30, 0.10, 0.10), crack * 0.34);
         diffuseColor.rgb *= bruise;
       `
         : variant === 'blindfold'
           ? `
-        // Organic frayed dirty linen bandage with soaked dark dried-blood seepage!
-        float fCloth = wvFbm3(vSculptPos * 26.0);
-        float fFine = wvNoise3(vSculptPos * 110.0);
-        float stain = smoothstep(0.44, 0.76, fCloth + (1.0 - abs(vSculptNorm.y)) * 0.16);
-        diffuseColor.rgb *= (0.78 + fFine * 0.24) * mix(vec3(0.86, 0.82, 0.74), vec3(0.36, 0.08, 0.08), stain * 0.66);
+        ${noiseSetup}
+        float stain = smoothstep(0.42, 0.78, wvNLo + (1.0 - abs(vSculptNorm.y)) * 0.16);
+        diffuseColor.rgb *= (0.78 + wvNHi * 0.24) * mix(vec3(0.86, 0.82, 0.74), vec3(0.36, 0.08, 0.08), stain * 0.66);
       `
           : `
-        // Organic dusty moth-eaten Victorian funeral wool shroud (zero regular grid!)
-        float fShroud = wvFbm3(vSculptPos * 9.5);
-        float fDust = wvFbm3(vSculptPos * 34.0);
+        ${noiseSetup}
         float hemDirt = mix(0.42, 1.0, smoothstep(0.0, 0.78, vSculptPos.y));
-        diffuseColor.rgb *= (0.64 + fShroud * 0.42 + fDust * 0.14) * hemDirt;
+        diffuseColor.rgb *= (0.64 + wvNLo * 0.42 + wvNHi * 0.14) * hemDirt;
       `;
 
-    const bumpHeightGlsl =
-      variant === 'gary_bone' || variant === 'lib_skin'
-        ? `
-        float bumpH = wvFbm3(vSculptPos * 28.0) * 0.65 + wvNoise3(vSculptPos * 85.0) * 0.35;
-        float bumpStrength = 0.018;
-      `
-        : variant === 'blindfold'
-          ? `
-        float bumpH = wvFbm3(vSculptPos * 42.0) * 0.55 + wvNoise3(vSculptPos * 135.0) * 0.45;
-        float bumpStrength = 0.014;
-      `
-          : `
-        float bumpH = wvFbm3(vSculptPos * 18.0) * 0.70 + wvNoise3(vSculptPos * 58.0) * 0.30;
-        float bumpStrength = 0.014;
-      `;
+    const bumpStrengthVal = variant === 'gary_bone' || variant === 'lib_skin' ? '0.018' : '0.014';
 
     const roughnessGlsl =
       variant === 'gary_bone' || variant === 'lib_skin'
         ? `
-        float wetSpot = smoothstep(0.52, 0.84, wvFbm3(vSculptPos * 18.0 + vec3(4.2)));
+        float wetSpot = smoothstep(0.50, 0.84, wvNLo);
         roughnessFactor = clamp(roughnessFactor * mix(0.36, 1.0, 1.0 - wetSpot * 0.65), 0.20, 0.96);
       `
         : variant === 'blindfold'
           ? `
-        float bloodWet = smoothstep(0.46, 0.78, wvFbm3(vSculptPos * 26.0));
+        float bloodWet = smoothstep(0.44, 0.78, wvNLo);
         roughnessFactor = clamp(roughnessFactor * mix(0.28, 1.0, 1.0 - bloodWet * 0.70), 0.18, 0.98);
       `
           : `
-        float dampCloth = smoothstep(0.35, 0.80, wvFbm3(vSculptPos * 12.0));
+        float dampCloth = smoothstep(0.35, 0.80, wvNLo);
         roughnessFactor = clamp(roughnessFactor * mix(0.68, 1.0, dampCloth), 0.54, 0.98);
       `;
 
     const rimGlsl =
       variant === 'lib_cloth'
         ? `
-        // Whisper-faint cold moonlight silhouette edge so her tattered outline haunts dark hallways
         float fresnelRim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.8);
         outgoingLight += vec3(0.018, 0.026, 0.040) * fresnelRim;
       `
@@ -156,7 +142,7 @@ function patchHorrorSculptMaterial(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         {
-          ${bumpHeightGlsl}
+          float bumpH = wvNLo * 0.55 + wvNHi * 0.45;
           vec3 surfPos = -vViewPosition;
           vec3 dPosX = dFdx( surfPos );
           vec3 dPosY = dFdy( surfPos );
@@ -168,7 +154,7 @@ function patchHorrorSculptMaterial(
           float absDet = abs( det );
           if ( absDet > 1e-7 ) {
             vec3 surfGrad = sign( det ) * ( dHx * r1 + dHy * r2 );
-            normal = normalize( absDet * normal - surfGrad * bumpStrength );
+            normal = normalize( absDet * normal - surfGrad * ${bumpStrengthVal} );
           }
         }
         `,

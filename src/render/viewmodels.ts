@@ -311,14 +311,14 @@ export class FirstPersonViewmodels {
     const goboTex = new THREE.CanvasTexture(goboCanvas);
     goboTex.colorSpace = THREE.SRGBColorSpace;
 
-    // Tight, claustrophobic high-contrast 2048px soft-shadow horror SpotLight! (NEVER toggle .visible — modulate intensity only!)
+    // Tight, claustrophobic high-contrast soft-shadow horror SpotLight! (1024px PCFSoft boots fast even on software WebGL!)
     this.spotLight = new THREE.SpotLight(0xffe7be, 31.0, 23.0, Math.PI * 0.215, 0.56, 1.55);
     this.spotLight.map = goboTex;
     this.spotLight.castShadow = true;
-    this.spotLight.shadow.mapSize.set(2048, 2048);
+    this.spotLight.shadow.mapSize.set(1024, 1024);
     this.spotLight.shadow.camera.near = 0.25;
     this.spotLight.shadow.camera.far = 23.0;
-    this.spotLight.shadow.bias = -0.00035;
+    this.spotLight.shadow.bias = -0.0004;
     this.spotLight.shadow.normalBias = 0.018;
     this.spotLight.shadow.radius = 2.6;
     this.spotLight.position.set(-0.18, -0.12, -0.25);
