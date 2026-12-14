@@ -554,3 +554,331 @@ canvas.wv-canvas {
   padding-top: 8px;
   font-size: 16px;
 }
+
+/* =========================================================
+   AAA CINEMATIC LETTERBOX, CHAPTER CARDS & LIVE COMMS HUD
+   ========================================================= */
+.wv-cinema-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.wv-cinema-layer.hidden {
+  display: none;
+}
+
+.wv-letterbox-top,
+.wv-letterbox-bottom {
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: 11.5vh;
+  background: #020306;
+  z-index: 26;
+  transition: transform 0.25s ease-out;
+}
+
+.wv-letterbox-top {
+  top: 0;
+  transform-origin: top;
+}
+
+.wv-letterbox-bottom {
+  bottom: 0;
+  transform-origin: bottom;
+}
+
+.wv-chapter-card {
+  position: fixed;
+  top: 22vh;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  z-index: 27;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s linear;
+  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.95);
+}
+
+.wv-chapter-kicker {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.34em;
+  color: #e6b45a;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+
+.wv-chapter-title {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 46px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: #f6ebd2;
+  text-transform: uppercase;
+  line-height: 1.05;
+}
+
+.wv-chapter-rule {
+  width: 140px;
+  height: 1.5px;
+  margin: 12px auto 0;
+  background: linear-gradient(90deg, transparent, #c99c42, transparent);
+}
+
+.wv-skip-btn {
+  position: fixed;
+  bottom: 3.4vh;
+  right: 28px;
+  z-index: 28;
+  pointer-events: auto;
+  font-family: inherit;
+  background: rgba(20, 18, 16, 0.86);
+  color: #ebdcb8;
+  border: 1px solid rgba(235, 220, 184, 0.45);
+  padding: 6px 14px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.wv-skip-btn:hover {
+  background: #9e1b1b;
+  border-color: #ff9c8a;
+  color: #fff;
+}
+
+/* Live Walkie-Talkie Radio & Vintage Dictaphone Comms Banner */
+.wv-comms {
+  position: fixed;
+  bottom: 126px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 29;
+  width: min(680px, 84vw);
+  background: rgba(11, 13, 17, 0.90);
+  border: 1.5px solid rgba(218, 164, 62, 0.65);
+  border-left: 4px solid #e0a028;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.78);
+  padding: 10px 16px 12px;
+  pointer-events: none;
+  transition: opacity 0.22s ease, bottom 0.25s ease;
+}
+
+.wv-comms.cutscene-pos {
+  bottom: 13.5vh;
+}
+
+.wv-comms.tape {
+  background: rgba(18, 13, 10, 0.92);
+  border-color: rgba(186, 128, 72, 0.68);
+  border-left-color: #c8442c;
+}
+
+.wv-comms.hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.wv-comms-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.wv-comms-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wv-comms-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f5b932;
+  box-shadow: 0 0 8px #f5b932;
+  animation: wv-blink 0.65s infinite alternate;
+}
+
+.wv-comms.tape .wv-comms-dot {
+  background: #e64530;
+  box-shadow: 0 0 8px #e64530;
+}
+
+.wv-comms-speaker {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #f0c96e;
+  text-transform: uppercase;
+}
+
+.wv-comms.tape .wv-comms-speaker {
+  color: #f0a07a;
+}
+
+.wv-comms-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(235, 224, 198, 0.65);
+  text-transform: uppercase;
+}
+
+.wv-comms-wave {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 15px;
+}
+
+.wv-comms-bar {
+  width: 3px;
+  height: 4px;
+  background: #f0b940;
+  border-radius: 1px;
+  transition: height 0.06s linear;
+}
+
+.wv-comms.tape .wv-comms-bar {
+  background: #e36a48;
+}
+
+.wv-comms-text {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 15.5px;
+  line-height: 1.42;
+  color: #fbf3de;
+  letter-spacing: 0.01em;
+}
+
+.wv-comms-progress {
+  margin-top: 8px;
+  height: 2px;
+  width: 100%;
+  background: rgba(255, 240, 200, 0.12);
+  overflow: hidden;
+}
+
+.wv-comms-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #c98620, #f5ca52);
+}
+
+.wv-comms.tape .wv-comms-progress-fill {
+  background: linear-gradient(90deg, #9e2a1e, #e87a4e);
+}
+
+/* Title Cinematic Intro Toggle & Pause Archive Codex & Lesson Seal */
+.wv-title-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.wv-toggle-chip {
+  font-family: inherit;
+  background: rgba(34, 27, 20, 0.12);
+  border: 1.5px solid #6b563d;
+  color: #261d15;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.wv-toggle-chip.on {
+  background: #221b14;
+  color: #f6e4b6;
+  border-color: #221b14;
+}
+
+.wv-codex-box {
+  background: rgba(48, 36, 22, 0.09);
+  border: 1px solid #8a7052;
+  padding: 10px 12px;
+  margin: 10px 0 14px;
+}
+
+.wv-codex-heading {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #694c2c;
+  margin-bottom: 6px;
+}
+
+.wv-codex-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  border-top: 1px dashed rgba(94, 73, 49, 0.35);
+  font-size: 11.5px;
+}
+
+.wv-codex-item.locked {
+  opacity: 0.55;
+  font-style: italic;
+}
+
+.wv-codex-play-btn {
+  font-family: inherit;
+  background: #221b14;
+  color: #f5e2b5;
+  border: 1px solid #4c3b28;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.wv-lesson-seal {
+  background: rgba(24, 20, 15, 0.94);
+  color: #f5e8c8;
+  border: 2px solid #c99c42;
+  padding: 12px 14px;
+  margin: 12px 0 14px;
+}
+
+.wv-lesson-seal-tag {
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: #e8b852;
+  text-transform: uppercase;
+  margin-bottom: 5px;
+}
+
+.wv-lesson-seal-quote {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #fff6df;
+  font-style: italic;
+}
+
+.wv-lesson-list {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(201, 156, 66, 0.35);
+  font-size: 11px;
+  line-height: 1.5;
+  color: #d8c8a2;
+}

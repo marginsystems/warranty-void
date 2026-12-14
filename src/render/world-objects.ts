@@ -119,7 +119,10 @@ export class WorldDynamicObjects {
 
   // Fuse geometry roots are detached from their permanently-visible PointLights -> ZERO WebGL shader recompiles on pickup!
   private readonly fuseMeshes = new Map<string, { root: THREE.Group; light: THREE.PointLight | null }>();
-  private readonly cardMeshes = new Map<string, THREE.Mesh>();
+  private readonly tapeDecks = new Map<
+    string,
+    { root: THREE.Group; reelL: THREE.Mesh; reelR: THREE.Mesh; ledMat: THREE.MeshStandardMaterial }
+  >();
   private readonly projectileMeshes = new Map<number, THREE.Group>();
   private readonly chickenMeshPool: THREE.Group[] = [];
   private readonly grenadeMeshPool: THREE.Group[] = [];
@@ -146,6 +149,10 @@ export class WorldDynamicObjects {
 
   // Floating atmospheric dust motes + creeping floor mist + moonlight shafts + phantom shadow apparition
   private readonly dustPoints: THREE.Points;
+  private readonly rainLines: THREE.LineSegments;
+  private readonly rainPosAttr: THREE.BufferAttribute;
+  private readonly rainDropCount = 130;
+  private readonly exitBeaconMat: THREE.MeshStandardMaterial;
   private readonly mistSprites: Array<{ sprite: THREE.Sprite; baseX: number; baseZ: number; phase: number; speed: number }> = [];
   private readonly moonShaftMats: THREE.MeshBasicMaterial[] = [];
   private readonly sconceGlobeMats: THREE.MeshStandardMaterial[] = [];
@@ -218,6 +225,27 @@ export class WorldDynamicObjects {
 
     this.shutterDoor.position.set(sh.x, this.shutterBaseY, sh.z - 0.08);
     this.group.add(this.shutterDoor);
+
+    // Industrial caged Emergency Exit Beacon mounted above the South Steel Shutter
+    const beaconGroup = new THREE.Group();
+    beaconGroup.position.set(sh.x, sh.height + 0.16, sh.z - 0.16);
+    const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.10, 0.06, 14), matSteel);
+    beaconGroup.add(beaconBase);
+    this.exitBeaconMat = new THREE.MeshStandardMaterial({
+      color: 0xff2820,
+      emissive: new THREE.Color(0xff1e14),
+      emissiveIntensity: 3.4,
+      roughness: 0.18,
+    });
+    const beaconDome = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 10), this.exitBeaconMat);
+    beaconDome.scale.set(1.0, 1.25, 1.0);
+    beaconDome.position.y = -0.06;
+    beaconGroup.add(beaconDome);
+    const cageRing = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.006, 6, 16), matBrass);
+    cageRing.rotation.x = Math.PI * 0.5;
+    cageRing.position.y = -0.06;
+    beaconGroup.add(cageRing);
+    this.group.add(beaconGroup);
 
     // -------------------------------------------------------------
     // 2. INDUSTRIAL 60A WEATHRED-STEEL 5-SLOT BREAKER PANEL
@@ -393,20 +421,66 @@ export class WorldDynamicObjects {
     }
 
     // -------------------------------------------------------------
-    // 4. 4 COLLECTIBLE WARRANTY CARDS
+    // 4. 4 VINTAGE DICTAPHONE EVIDENCE TAPE RECORDERS & WARRANTY DOSSIERS
     // -------------------------------------------------------------
+    const matBakelite = new THREE.MeshStandardMaterial({ color: 0x1a1715, roughness: 0.42, metalness: 0.14 });
+    const matReel = new THREE.MeshStandardMaterial({ color: 0xcaa04e, roughness: 0.28, metalness: 0.88 });
+    const matTapeHub = new THREE.MeshStandardMaterial({ color: 0x100c0b, roughness: 0.72, metalness: 0.05 });
+
     for (const c of layout.warrantyCards) {
+      const deckRoot = new THREE.Group();
+      deckRoot.position.set(c.x, c.y + 0.004, c.z);
+      deckRoot.rotation.y = 0.28;
+
+      // Stamped manilla warranty dossier tucked right beside the tape recorder
       const cardMat = new THREE.MeshStandardMaterial({
         map: createWarrantyCardTexture(c.item),
         roughness: 0.65,
-        emissive: new THREE.Color(0x3a2e1c),
-        emissiveIntensity: 0.55,
+        emissive: new THREE.Color(0x282014),
+        emissiveIntensity: 0.42,
       });
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.006, 0.14), cardMat);
-      mesh.position.set(c.x, c.y + 0.015, c.z);
-      mesh.rotation.y = 0.28;
-      this.group.add(mesh);
-      this.cardMeshes.set(c.id, mesh);
+      const cardMesh = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.006, 0.14), cardMat);
+      cardMesh.position.set(-0.08, 0.004, 0.03);
+      cardMesh.rotation.y = -0.18;
+      deckRoot.add(cardMesh);
+
+      // Sculpted vintage Bakelite-and-brass microcassette dictaphone deck!
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.044, 0.115), matBakelite);
+      chassis.position.set(0.08, 0.022, -0.02);
+      chassis.castShadow = true;
+      deckRoot.add(chassis);
+
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.164, 0.008, 0.119), matBrass);
+      trim.position.set(0.08, 0.044, -0.02);
+      deckRoot.add(trim);
+
+      // Dual animated spinning metallic tape reels!
+      const reelGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.009, 14);
+      const reelL = new THREE.Mesh(reelGeo, matReel);
+      reelL.position.set(0.052, 0.052, -0.026);
+      const hubL = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.011, 0.005), matTapeHub);
+      reelL.add(hubL);
+      deckRoot.add(reelL);
+
+      const reelR = new THREE.Mesh(reelGeo, matReel);
+      reelR.position.set(0.108, 0.052, -0.026);
+      const hubR = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.011, 0.005), matTapeHub);
+      reelR.add(hubR);
+      deckRoot.add(reelR);
+
+      // Blinking glowing amber-red standby recording LED (unmistakable visual beacon in dark aisles!)
+      const ledMat = new THREE.MeshStandardMaterial({
+        color: 0xff5a2a,
+        emissive: new THREE.Color(0xff4218),
+        emissiveIntensity: 3.8,
+        roughness: 0.2,
+      });
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.009, 10, 8), ledMat);
+      led.position.set(0.145, 0.050, 0.024);
+      deckRoot.add(led);
+
+      this.group.add(deckRoot);
+      this.tapeDecks.set(c.id, { root: deckRoot, reelL, reelR, ledMat });
     }
 
     // -------------------------------------------------------------
@@ -535,6 +609,35 @@ export class WorldDynamicObjects {
     });
     this.dustPoints = new THREE.Points(moteGeo, moteMat);
     this.group.add(this.dustPoints);
+
+    // 8B. Midnight Exterior Rain Streaks outside North Gothic Windows & South Exit Threshold (1 draw call!)
+    const rainVerts = new Float32Array(this.rainDropCount * 2 * 3);
+    for (let i = 0; i < this.rainDropCount; i++) {
+      const isSouth = i >= 72;
+      const rx = isSouth ? (Math.random() - 0.5) * 9.0 : (Math.random() - 0.5) * 16.0;
+      const ry = Math.random() * 4.4;
+      const rz = isSouth ? 9.25 + Math.random() * 4.2 : -9.25 - Math.random() * 1.4;
+      const base = i * 6;
+      rainVerts[base] = rx;
+      rainVerts[base + 1] = ry;
+      rainVerts[base + 2] = rz;
+      rainVerts[base + 3] = rx - 0.06;
+      rainVerts[base + 4] = ry - 0.36;
+      rainVerts[base + 5] = rz;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    this.rainPosAttr = new THREE.BufferAttribute(rainVerts, 3);
+    this.rainPosAttr.setUsage(THREE.DynamicDrawUsage);
+    rainGeo.setAttribute('position', this.rainPosAttr);
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0x8fb4e8,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.rainLines.frustumCulled = false;
+    this.group.add(this.rainLines);
 
     // -------------------------------------------------------------
     // 9. CREEPING GOTHIC FLOOR MIST, COBWEBS, CLAW SCRATCHES & MOONLIGHT SHAFTS
@@ -1060,6 +1163,7 @@ export class WorldDynamicObjects {
     time: number,
     dt: number,
     lightningIntensity = 0,
+    shutterOverride: number | null = null,
   ): void {
     // 0. Horror proximity electrical flickering + SUPERNATURAL BLACKOUT LIGHT-KILLING!
     const mx = sim.monster.x;
@@ -1111,9 +1215,20 @@ export class WorldDynamicObjects {
       }
     }
 
-    // 1. Exit Shutter lift animation + Red -> Emerald Green EXIT sign
+    // 1. Exit Shutter lift animation + Red -> Emerald Green EXIT sign & overhead Emergency Beacon
     const shH = sim.layout.exitShutter.height;
-    this.shutterDoor.position.y = this.shutterBaseY + sim.shutterProgress * (shH - 0.12);
+    const effShutter = shutterOverride !== null ? shutterOverride : sim.shutterProgress;
+    this.shutterDoor.position.y = this.shutterBaseY + effShutter * (shH - 0.12);
+    const beaconPulse = 0.55 + 0.45 * Math.sin(time * (sim.shutterOpen ? 10.5 : 3.4));
+    if (sim.shutterOpen) {
+      this.exitBeaconMat.color.setHex(0x38ff8c);
+      this.exitBeaconMat.emissive.setHex(0x1fe66e);
+      this.exitBeaconMat.emissiveIntensity = 2.6 + beaconPulse * 2.4;
+    } else {
+      this.exitBeaconMat.color.setHex(0xff2820);
+      this.exitBeaconMat.emissive.setHex(0xd81812);
+      this.exitBeaconMat.emissiveIntensity = (blackout ? 0.2 : 1.4 + beaconPulse * 1.4);
+    }
     if (exitSignMat) {
       if (sim.shutterOpen) {
         exitSignMat.color.setRGB(0.28, 3.2, 0.72);
@@ -1174,10 +1289,23 @@ export class WorldDynamicObjects {
       }
     }
 
-    // 4. Warranty Cards visibility
+    // 4. Vintage Dictaphone Evidence Tape Recorders (blinking amber LED + spinning reels until collected!)
     for (const c of sim.warrantyCards) {
-      const m = this.cardMeshes.get(c.id);
-      if (m) m.visible = !c.collected;
+      const deck = this.tapeDecks.get(c.id);
+      if (!deck) continue;
+      if (!c.collected) {
+        deck.reelL.rotation.y = time * 1.8;
+        deck.reelR.rotation.y = time * 1.8;
+        const blink = Math.sin(time * 4.5 + c.x) > -0.25 ? 4.2 : 0.45;
+        deck.ledMat.color.setHex(0xff5a2a);
+        deck.ledMat.emissive.setHex(0xff4218);
+        deck.ledMat.emissiveIntensity = blink;
+      } else {
+        // Remains physically grounded on the desk with steady calm emerald "logged" LED!
+        deck.ledMat.color.setHex(0x28c86a);
+        deck.ledMat.emissive.setHex(0x168a44);
+        deck.ledMat.emissiveIntensity = 0.85;
+      }
     }
 
     // 5. Desk Phone Hold Music pulse + rising floating animated musical note sprites!
@@ -1300,9 +1428,25 @@ export class WorldDynamicObjects {
       }
     }
 
-    // 10. Gentle Atmospheric Dust Mote & Creeping Floor Mist Drift
+    // 10. Gentle Atmospheric Dust Mote, Exterior Storm Rain Streaks & Creeping Floor Mist Drift
     this.dustPoints.position.y = Math.sin(time * 0.35) * 0.08;
     this.dustPoints.rotation.y = time * 0.006;
+
+    const rArr = this.rainPosAttr.array as Float32Array;
+    const fall = dt * 7.8;
+    for (let i = 0; i < this.rainDropCount; i++) {
+      const base = i * 6;
+      rArr[base + 1] -= fall;
+      rArr[base + 4] -= fall;
+      if (rArr[base + 1] < 0.05) {
+        const ny = 4.1 + Math.random() * 0.6;
+        rArr[base + 1] = ny;
+        rArr[base + 4] = ny - 0.36;
+      }
+    }
+    this.rainPosAttr.needsUpdate = true;
+    (this.rainLines.material as THREE.LineBasicMaterial).opacity = 0.22 + lightningIntensity * 0.45;
+
     for (const ms of this.mistSprites) {
       ms.sprite.position.x = ms.baseX + Math.sin(time * ms.speed + ms.phase) * 0.65;
       ms.sprite.position.z = ms.baseZ + Math.cos(time * ms.speed * 0.8 + ms.phase) * 0.55;

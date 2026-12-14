@@ -1,35 +1,40 @@
+import type { ActiveVoiceTransmission } from '../audio/archive-audio.ts';
+import type { CutsceneFrameOutput } from '../render/cutscene-director.ts';
 import type { InteractPrompt, WarrantyVoidSim } from '../sim/game-sim.ts';
 import type { MonsterKind, WeaponId } from '../sim/types.ts';
+import { EVIDENCE_TAPE_META, type VoiceLineId } from '../story/story-script.ts';
 
 const WEAPON_META: Record<WeaponId, { slot: string; name: string; tag: string }> = {
   flag_pistol: {
     slot: '1',
     name: 'FLAG PISTOL MK-IV',
-    tag: 'Model 01 — Clicks loud. Pops red "BANG!" cloth. Not rated for undead or Tuesdays.',
+    tag: 'Model 01 — Clicks loud. Pops red "BANG!" cloth. Bait the blind; never brute-force.',
   },
   confetti_shotgun: {
     slot: '2',
     name: 'CONFETTI SHOTGUN',
-    tag: 'Model 02 — 12-ga party deterrence. Mesmerizes hostiles. Sweep-up not covered.',
+    tag: 'Model 02 — 12-ga party deterrence. Steals her focus. Sweep-up billed to contractor.',
   },
   rubber_chicken: {
     slot: '3',
     name: 'TACTICAL CHICKEN',
-    tag: 'Model 03 — Throw to bounce & squawk down halls. Press [E] to retrieve.',
+    tag: 'Model 03 — Throw to bounce & squawk down halls. Buys 10s of life. [E] to retrieve.',
   },
   dud_grenade: {
     slot: '4',
     name: 'SURPLUS DUD GRENADE',
-    tag: 'Model 04 — Does nothing... then detonates 35–48s later. Do not forget where.',
+    tag: 'Model 04 — Does nothing... then blasts 35–48s later. Do not forget where you left it.',
   },
 };
 
 export interface HudCallbacks {
-  onStartShift: (kind: MonsterKind) => void;
+  onStartShift: (kind: MonsterKind, withIntro: boolean) => void;
   onResume: () => void;
   onRestart: () => void;
   onToggleMute: () => void;
   onReturnTitle: () => void;
+  onSkipCutscene: () => void;
+  onReplayTape: (voiceId: VoiceLineId) => void;
 }
 
 export class ContractorHud {
@@ -59,21 +64,40 @@ export class ContractorHud {
   private readonly weaponExtraEl: HTMLSpanElement;
   private readonly weaponTagEl: HTMLDivElement;
 
+  // Cinematic Letterbox, Chapter Card & Live Radio/Tape Comms HUD
+  private readonly cinemaLayerEl: HTMLDivElement;
+  private readonly lbTopEl: HTMLDivElement;
+  private readonly lbBotEl: HTMLDivElement;
+  private readonly chapterCardEl: HTMLDivElement;
+  private readonly chapterKickerEl: HTMLDivElement;
+  private readonly chapterTitleEl: HTMLDivElement;
+
+  private readonly commsEl: HTMLDivElement;
+  private readonly commsSpeakerEl: HTMLSpanElement;
+  private readonly commsTitleEl: HTMLSpanElement;
+  private readonly commsTextEl: HTMLDivElement;
+  private readonly commsProgressFillEl: HTMLDivElement;
+  private readonly commsBars: HTMLDivElement[];
+
   private readonly titleOverlay: HTMLDivElement;
   private readonly startBtn: HTMLButtonElement;
   private readonly shiftLibBtn: HTMLButtonElement;
   private readonly shiftGaryBtn: HTMLButtonElement;
+  private readonly introToggleBtn: HTMLButtonElement;
 
   private readonly pauseOverlay: HTMLDivElement;
+  private readonly codexListEl: HTMLDivElement;
   private readonly endOverlay: HTMLDivElement;
 
   private selectedShift: MonsterKind = 'librarian';
+  private playIntroCutscene = true;
   private captionTimer = 0;
   private toastTimer = 0;
   private lastModeRendered = '';
   private lastPipsKey = '';
   private lastPromptText = '';
   private lastWeaponRendered: WeaponId | '' = '';
+  private lastCodexKey = '';
 
   constructor(container: HTMLElement, private readonly cb: HudCallbacks) {
     this.root = document.createElement('div');
@@ -83,15 +107,15 @@ export class ContractorHud {
       <div class="wv-hud hidden" id="wv-hud">
         <div class="wv-ticket">
           <div class="wv-ticket-header">
-            <span>DISPATCH #09 — ARCHIVE WING</span>
-            <span id="wv-shift-tag">LIBRARIAN</span>
+            <span>CONTRACTOR #409 // ARCHIVE</span>
+            <span id="wv-shift-tag">THE LIBRARIAN</span>
           </div>
           <div class="wv-fuse-row">
             <span class="wv-fuse-label" id="wv-fuse-text">FUSES 0 / 5</span>
             <div class="wv-fuse-pips" id="wv-fuse-pips"></div>
           </div>
           <div class="wv-score-line">
-            <span>SHIFT PAYOUT</span>
+            <span id="wv-tape-count">TAPES 0 / 4</span>
             <span id="wv-score-text">0 PTS</span>
           </div>
           <div class="wv-objective-hint" id="wv-obj-hint">Find 5 ceramic fuses for the Exit Breaker</div>
@@ -99,7 +123,7 @@ export class ContractorHud {
 
         <div class="wv-util-strip">
           <div class="wv-pill" id="wv-mute-pill">[M] AUDIO ON</div>
-          <div class="wv-pill">[P] PAUSE</div>
+          <div class="wv-pill">[P] PAUSE / CODEX</div>
           <div class="wv-pill">[R] RESTART</div>
         </div>
 
@@ -145,30 +169,67 @@ export class ContractorHud {
         </div>
       </div>
 
+      <!-- CINEMATIC CUTSCENE LETTERBOX & CHAPTER TITLE LAYER -->
+      <div class="wv-cinema-layer hidden" id="wv-cinema-layer">
+        <div class="wv-letterbox-top" id="wv-lb-top"></div>
+        <div class="wv-letterbox-bottom" id="wv-lb-bot"></div>
+        <div class="wv-chapter-card" id="wv-chapter-card">
+          <div class="wv-chapter-kicker" id="wv-chapter-kicker">CHAPTER I // GRAND MUNICIPAL ARCHIVE</div>
+          <div class="wv-chapter-title" id="wv-chapter-title">SECTION 4(B)</div>
+          <div class="wv-chapter-rule"></div>
+        </div>
+        <button class="wv-skip-btn" id="wv-skip-cutscene" type="button">SKIP CUTSCENE [SPACE]</button>
+      </div>
+
+      <!-- LIVE WALKIE-TALKIE / DICTAPHONE VOICE COMMS BANNER -->
+      <div class="wv-comms hidden" id="wv-comms">
+        <div class="wv-comms-header">
+          <div class="wv-comms-left">
+            <span class="wv-comms-dot"></span>
+            <span class="wv-comms-speaker" id="wv-comms-speaker">MARA // DISPATCH CH-04</span>
+            <span class="wv-comms-title" id="wv-comms-title">SHIFT BRIEFING</span>
+          </div>
+          <div class="wv-comms-wave" id="wv-comms-wave">
+            <div class="wv-comms-bar"></div>
+            <div class="wv-comms-bar"></div>
+            <div class="wv-comms-bar"></div>
+            <div class="wv-comms-bar"></div>
+            <div class="wv-comms-bar"></div>
+            <div class="wv-comms-bar"></div>
+            <div class="wv-comms-bar"></div>
+          </div>
+        </div>
+        <div class="wv-comms-text" id="wv-comms-text"></div>
+        <div class="wv-comms-progress"><div class="wv-comms-progress-fill" id="wv-comms-prog"></div></div>
+      </div>
+
       <!-- TITLE OVERLAY -->
       <div class="wv-overlay title-layout" id="wv-title-overlay">
-        <div class="wv-folder" style="max-width:520px;padding:20px 24px">
-          <div class="wv-stamp">MARGIN REMOVAL CO. — NO REFUNDS</div>
+        <div class="wv-folder" style="max-width:540px;padding:20px 24px">
+          <div class="wv-title-meta-row">
+            <div class="wv-stamp" style="margin-bottom:0">DIRECTOR'S CUT · VOICED EDITION</div>
+            <button class="wv-toggle-chip on" id="wv-intro-toggle" type="button">CINEMATIC INTRO: ON</button>
+          </div>
           <div class="wv-title">WARRANTY VOID</div>
           <div class="wv-subtitle">
-            Night shift at the Grand Municipal Archive. Install <b>5 ceramic fuses</b> into the South Exit Shutter Breaker Panel and escape.
-            Every contractor weapon you were issued is defective — use their failures on purpose.
+            Midnight shift at the Grand Municipal Archive. Slot <b>5 ceramic fuses</b> into the South Breaker Panel,
+            uncover <b>4 Archivist Evidence Tapes</b>, and survive with a kit of defective gear. <i>Read the fine print.</i>
           </div>
 
           <div class="wv-shift-grid">
             <button class="wv-shift-btn selected" id="wv-shift-lib" type="button">
-              <div class="wv-shift-name">SHIFT 1: THE LIBRARIAN</div>
-              <div class="wv-shift-desc">Blind archive phantom. Hunts any noise, stops to SHUSH first, hypnotized by confetti &amp; elevator hold music.</div>
+              <div class="wv-shift-name">CHAPTER I: THE LIBRARIAN</div>
+              <div class="wv-shift-desc">Blind archive phantom who hunts sound, stalks corners, and freezes for confetti or hold music.</div>
             </button>
             <button class="wv-shift-btn" id="wv-shift-gary" type="button">
-              <div class="wv-shift-name">SHIFT 2: GARY "THE WALKER"</div>
-              <div class="wv-shift-desc">Moves ONLY while unobserved or during involuntary blinks. Freezes in ridiculous poses when caught in your beam.</div>
+              <div class="wv-shift-name">CHAPTER II: GARY (404)</div>
+              <div class="wv-shift-desc">Former contractor who only moves when unseen or during your involuntary blinks.</div>
             </button>
           </div>
 
           <div class="wv-controls-box">
             <b>WASD</b> Move &nbsp;|&nbsp; <b>SHIFT</b> Sprint (Loud) &nbsp;|&nbsp; <b>C / CTRL</b> Tiptoe (Silent) &nbsp;|&nbsp; <b>MOUSE</b> Look<br/>
-            <b>1–4 / WHEEL</b> Broken Tools &nbsp;|&nbsp; <b>CLICK</b> Use Tool &nbsp;|&nbsp; <b>F</b> Smack Flashlight &nbsp;|&nbsp; <b>E</b> Interact / Phone / Fuse
+            <b>1–4 / WHEEL</b> Broken Kit &nbsp;|&nbsp; <b>CLICK</b> Use Tool &nbsp;|&nbsp; <b>F</b> Smack Flashlight &nbsp;|&nbsp; <b>E</b> Fuse / Tape / Phone
           </div>
 
           <div class="wv-btn-row">
@@ -177,20 +238,23 @@ export class ContractorHud {
         </div>
       </div>
 
-      <!-- PAUSE OVERLAY -->
+      <!-- PAUSE & ARCHIVE STORY CODEX OVERLAY -->
       <div class="wv-overlay hidden" id="wv-pause-overlay">
-        <div class="wv-folder">
-          <div class="wv-stamp">UNPAID BREAK — CLOCK PAUSED</div>
-          <div class="wv-title" style="font-size:30px">SHIFT PAUSED</div>
-          <div class="wv-controls-box" style="margin-top:12px">
-            <b>WASD</b> Move &nbsp;|&nbsp; <b>SHIFT</b> Sprint (Loud) &nbsp;|&nbsp; <b>C / CTRL</b> Silent Crouch<br/>
-            <b>1</b> Flag Pistol &nbsp;|&nbsp; <b>2</b> Confetti Shotgun &nbsp;|&nbsp; <b>3</b> Rubber Chicken &nbsp;|&nbsp; <b>4</b> Dud Grenade<br/>
-            <b>F</b> Smack Flashlight &nbsp;|&nbsp; <b>E</b> Grab Fuse / Breaker / Support Phone &nbsp;|&nbsp; <b>M</b> Mute &nbsp;|&nbsp; <b>R</b> Retry
+        <div class="wv-folder" style="max-width:600px">
+          <div class="wv-stamp">UNPAID BREAK — ARCHIVE CODEX</div>
+          <div class="wv-title" style="font-size:28px">SHIFT PAUSED</div>
+          <div class="wv-codex-box">
+            <div class="wv-codex-heading">ARCHIVIST ARTHUR VANCE — RECOVERED EVIDENCE TAPES</div>
+            <div id="wv-codex-list"></div>
+          </div>
+          <div class="wv-controls-box" style="margin-top:8px;margin-bottom:12px">
+            <b>WASD</b> Move &nbsp;|&nbsp; <b>SHIFT</b> Sprint &nbsp;|&nbsp; <b>C</b> Silent Crouch &nbsp;|&nbsp; <b>1–4</b> Broken Tools<br/>
+            <b>F</b> Smack Flashlight &nbsp;|&nbsp; <b>E</b> Fuse / Evidence Tape / Support Phone &nbsp;|&nbsp; <b>M</b> Mute &nbsp;|&nbsp; <b>R</b> Retry
           </div>
           <div class="wv-btn-row">
             <button class="wv-primary-btn" id="wv-resume-btn" type="button">RESUME SHIFT</button>
             <button class="wv-secondary-btn" id="wv-pause-restart" type="button">RESTART [R]</button>
-            <button class="wv-secondary-btn" id="wv-pause-title" type="button">SWITCH SHIFT</button>
+            <button class="wv-secondary-btn" id="wv-pause-title" type="button">TITLE SCREEN</button>
           </div>
         </div>
       </div>
@@ -228,16 +292,38 @@ export class ContractorHud {
     this.weaponExtraEl = this.root.querySelector('#wv-wextra')!;
     this.weaponTagEl = this.root.querySelector('#wv-wtag')!;
 
+    this.cinemaLayerEl = this.root.querySelector('#wv-cinema-layer')!;
+    this.lbTopEl = this.root.querySelector('#wv-lb-top')!;
+    this.lbBotEl = this.root.querySelector('#wv-lb-bot')!;
+    this.chapterCardEl = this.root.querySelector('#wv-chapter-card')!;
+    this.chapterKickerEl = this.root.querySelector('#wv-chapter-kicker')!;
+    this.chapterTitleEl = this.root.querySelector('#wv-chapter-title')!;
+
+    this.commsEl = this.root.querySelector('#wv-comms')!;
+    this.commsSpeakerEl = this.root.querySelector('#wv-comms-speaker')!;
+    this.commsTitleEl = this.root.querySelector('#wv-comms-title')!;
+    this.commsTextEl = this.root.querySelector('#wv-comms-text')!;
+    this.commsProgressFillEl = this.root.querySelector('#wv-comms-prog')!;
+    this.commsBars = Array.from(this.root.querySelectorAll('#wv-comms-wave .wv-comms-bar'));
+
     this.titleOverlay = this.root.querySelector('#wv-title-overlay')!;
     this.startBtn = this.root.querySelector('#play-btn')!;
     this.shiftLibBtn = this.root.querySelector('#wv-shift-lib')!;
     this.shiftGaryBtn = this.root.querySelector('#wv-shift-gary')!;
+    this.introToggleBtn = this.root.querySelector('#wv-intro-toggle')!;
     this.pauseOverlay = this.root.querySelector('#wv-pause-overlay')!;
+    this.codexListEl = this.root.querySelector('#wv-codex-list')!;
     this.endOverlay = this.root.querySelector('#wv-end-overlay')!;
 
     this.shiftLibBtn.addEventListener('click', () => this.selectShift('librarian'));
     this.shiftGaryBtn.addEventListener('click', () => this.selectShift('gary'));
-    this.startBtn.addEventListener('click', () => this.cb.onStartShift(this.selectedShift));
+    this.introToggleBtn.addEventListener('click', () => {
+      this.playIntroCutscene = !this.playIntroCutscene;
+      this.introToggleBtn.classList.toggle('on', this.playIntroCutscene);
+      this.introToggleBtn.textContent = this.playIntroCutscene ? 'CINEMATIC INTRO: ON' : 'CINEMATIC INTRO: SKIP';
+    });
+    this.startBtn.addEventListener('click', () => this.cb.onStartShift(this.selectedShift, this.playIntroCutscene));
+    this.root.querySelector('#wv-skip-cutscene')!.addEventListener('click', () => this.cb.onSkipCutscene());
     this.root.querySelector('#wv-resume-btn')!.addEventListener('click', () => this.cb.onResume());
     this.root.querySelector('#wv-pause-restart')!.addEventListener('click', () => this.cb.onRestart());
     this.root.querySelector('#wv-pause-title')!.addEventListener('click', () => this.cb.onReturnTitle());
@@ -251,7 +337,7 @@ export class ContractorHud {
 
   setReady(ready: boolean, label?: string): void {
     this.startBtn.disabled = !ready;
-    this.startBtn.textContent = ready ? 'CLOCK IN & ENTER ARCHIVE' : label || 'LOADING ARCHIVE...';
+    this.startBtn.textContent = ready ? 'BEGIN NIGHT SHIFT' : label || 'LOADING ARCHIVE...';
   }
 
   setMuted(muted: boolean): void {
@@ -277,7 +363,14 @@ export class ContractorHud {
     this.toastTimer = duration;
   }
 
-  update(sim: WarrantyVoidSim, prompt: InteractPrompt | null, dt: number, jumpscareActive = false): void {
+  update(
+    sim: WarrantyVoidSim,
+    prompt: InteractPrompt | null,
+    dt: number,
+    jumpscareActive = false,
+    cutscene: CutsceneFrameOutput | null = null,
+    transmission: ActiveVoiceTransmission | null = null,
+  ): void {
     if (this.captionTimer > 0) {
       this.captionTimer -= dt;
       if (this.captionTimer <= 0) this.captionEl.classList.add('hidden');
@@ -287,13 +380,53 @@ export class ContractorHud {
       if (this.toastTimer <= 0) this.bonusToastEl.classList.add('hidden');
     }
 
+    const inCutscene = Boolean(cutscene && cutscene.active);
     const mode = sim.mode;
     const hideAllForScare = jumpscareActive;
-    this.hudEl.classList.toggle('hidden', hideAllForScare || mode !== 'playing');
+
+    // 0A. Cinematic Letterbox Bars & AAA Chapter Title Cards
+    this.cinemaLayerEl.classList.toggle('hidden', !inCutscene || hideAllForScare);
+    if (inCutscene && cutscene && !hideAllForScare) {
+      const lbScale = Math.max(0, Math.min(1, cutscene.letterbox));
+      this.lbTopEl.style.transform = `scaleY(${lbScale})`;
+      this.lbBotEl.style.transform = `scaleY(${lbScale})`;
+      this.chapterCardEl.style.opacity = cutscene.chapterAlpha.toFixed(3);
+      if (cutscene.chapterAlpha > 0.01) {
+        this.chapterKickerEl.textContent = cutscene.chapterKicker;
+        this.chapterTitleEl.textContent = cutscene.chapterTitle;
+      }
+    }
+
+    // 0B. Live Walkie-Talkie Radio & Vintage Dictaphone Comms Banner
+    const showComms = Boolean(transmission) && !hideAllForScare && mode !== 'title';
+    this.commsEl.classList.toggle('hidden', !showComms);
+    if (showComms && transmission) {
+      this.commsEl.classList.toggle('tape', transmission.channel === 'tape');
+      this.commsEl.classList.toggle('cutscene-pos', inCutscene);
+      this.commsSpeakerEl.textContent = transmission.speaker;
+      this.commsTitleEl.textContent = `// ${transmission.title}`;
+      this.commsTextEl.textContent = `"${transmission.subtitle}"`;
+      this.commsProgressFillEl.style.width = `${Math.round(transmission.progress * 100)}%`;
+
+      const tWave = performance.now() * 0.014;
+      for (let i = 0; i < this.commsBars.length; i++) {
+        const shape = 0.55 + 0.45 * Math.sin(tWave + i * 1.15);
+        const h = Math.max(3, Math.min(15, Math.round(3 + transmission.level * 12 * shape)));
+        this.commsBars[i].style.height = `${h}px`;
+      }
+    }
+
+    // Hide gameplay HUD during jumpscare OR active cutscene
+    this.hudEl.classList.toggle('hidden', hideAllForScare || inCutscene || mode !== 'playing');
     this.titleOverlay.classList.toggle('hidden', mode !== 'title');
     this.pauseOverlay.classList.toggle('hidden', mode !== 'paused');
 
-    if ((mode === 'dead' || mode === 'won') && !hideAllForScare) {
+    if (mode === 'paused') {
+      this.renderCodex(sim);
+    }
+
+    // Wait for Escape Epilogue Cutscene to finish before presenting the Victory Dossier!
+    if ((mode === 'dead' || mode === 'won') && !hideAllForScare && !inCutscene) {
       if (this.lastModeRendered !== mode) {
         this.renderEndScreen(sim);
       }
@@ -301,22 +434,30 @@ export class ContractorHud {
       this.lastModeRendered = mode;
     } else {
       this.endOverlay.classList.add('hidden');
-      if (!hideAllForScare) {
+      if (!hideAllForScare && !inCutscene) {
         this.lastModeRendered = mode;
       }
     }
 
-    if (mode !== 'playing' || hideAllForScare) return;
+    if (mode !== 'playing' || hideAllForScare || inCutscene) return;
 
-    // 1. Fuses & Score Ticket (diffed so ZERO DOM thrashing at 60fps!)
+    // Hide minor caption bar whenever full voiced Comms banner is visible so there is ZERO overlap
+    if (showComms) {
+      this.captionEl.classList.add('hidden');
+    }
+
+    // 1. Fuses, Evidence Tapes & Score Ticket (diffed -> ZERO DOM thrashing at 60fps!)
     const inst = sim.stats.fusesInstalled;
     const held = sim.player.fusesHeld;
-    const pipsKey = `${inst}:${held}:${sim.shutterOpen ? 1 : 0}:${sim.stats.score}:${sim.monsterKind}`;
+    const cards = sim.stats.cardsCollected;
+    const pipsKey = `${inst}:${held}:${cards}:${sim.shutterOpen ? 1 : 0}:${sim.stats.score}:${sim.monsterKind}`;
     if (pipsKey !== this.lastPipsKey) {
       this.lastPipsKey = pipsKey;
-      this.shiftLabelEl.textContent = sim.monsterKind === 'librarian' ? 'THE LIBRARIAN' : 'GARY (WALKER)';
+      this.shiftLabelEl.textContent = sim.monsterKind === 'librarian' ? 'THE LIBRARIAN' : 'GARY (404)';
       this.fuseTextEl.textContent = held > 0 ? `FUSES ${inst}/5 (+${held} HELD)` : `FUSES ${inst} / 5`;
       this.scoreTextEl.textContent = `${sim.stats.score.toLocaleString()} PTS`;
+      const tapeEl = this.root.querySelector('#wv-tape-count');
+      if (tapeEl) tapeEl.textContent = `TAPES ${cards} / 4`;
 
       let pipsHtml = '';
       for (let i = 0; i < 5; i++) {
@@ -326,13 +467,13 @@ export class ContractorHud {
       this.fusePipsEl.innerHTML = pipsHtml;
 
       if (sim.shutterOpen) {
-        this.objectiveHintEl.textContent = 'SHUTTER RISING — GET OUT THROUGH THE SOUTH EXIT!';
+        this.objectiveHintEl.textContent = 'SHUTTER RISING — SPRINT OUT THE SOUTH EXIT!';
         this.objectiveHintEl.style.color = '#146e38';
       } else if (held > 0) {
         this.objectiveHintEl.textContent = `Slot ${held} fuse${held > 1 ? 's' : ''} into the South Exit Breaker Panel`;
         this.objectiveHintEl.style.color = '#8a4c00';
       } else {
-        this.objectiveHintEl.textContent = `Find ${5 - inst} ceramic fuse${5 - inst === 1 ? '' : 's'} in the dark Archive`;
+        this.objectiveHintEl.textContent = `Find ${5 - inst} ceramic fuse${5 - inst === 1 ? '' : 's'} & uncover Archive Tapes`;
         this.objectiveHintEl.style.color = '#821818';
       }
     }
@@ -384,6 +525,38 @@ export class ContractorHud {
     }
   }
 
+  private renderCodex(sim: WarrantyVoidSim): void {
+    const key = sim.warrantyCards.map((c) => (c.collected ? '1' : '0')).join('');
+    if (key === this.lastCodexKey) return;
+    this.lastCodexKey = key;
+
+    this.codexListEl.innerHTML = sim.warrantyCards
+      .map((c) => {
+        const meta = EVIDENCE_TAPE_META[c.id];
+        if (!meta) return '';
+        if (!c.collected) {
+          return `<div class="wv-codex-item locked"><span>${meta.tapeNum} — UNDISCOVERED (${meta.location})</span><span>LOCKED</span></div>`;
+        }
+        return `
+          <div class="wv-codex-item">
+            <div>
+              <b>${meta.tapeNum}: ${meta.title}</b><br/>
+              <span style="opacity:0.82">${meta.lessonSummary}</span>
+            </div>
+            <button class="wv-codex-play-btn" data-replay="${meta.voiceId}" type="button">PLAY</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.codexListEl.querySelectorAll<HTMLButtonElement>('[data-replay]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const vid = btn.dataset.replay as VoiceLineId | undefined;
+        if (vid) this.cb.onReplayTape(vid);
+      });
+    });
+  }
+
   private renderEndScreen(sim: WarrantyVoidSim): void {
     const mins = Math.floor(sim.stats.elapsedSec / 60);
     const secs = Math.floor(sim.stats.elapsedSec % 60);
@@ -393,48 +566,59 @@ export class ContractorHud {
       this.endOverlay.innerHTML = `
         <div class="wv-folder death">
           <div class="wv-stamp">WORKERS COMP CLAIM DENIED</div>
-          <div class="wv-title" style="color:#e63b33">SHIFT TERMINATED</div>
+          <div class="wv-title" style="color:#e63b33">CONTRACT VOIDED</div>
           <div class="wv-cause-banner">CAUSE OF DEATH: ${sim.stats.causeOfDeath}</div>
           <div class="wv-subtitle">
-            Standard contractor liability waiver §4(b) voids all medical claims involving defective novelty weaponry or haunted municipal archives.
+            Standard contractor liability waiver §4(b) voids all claims involving defective novelty gear or haunted archives.
+            <i>Tip: Broken tools are distractions, not weapons — use confetti, rubber chicken, and the reception hold-music phone!</i>
           </div>
           <table class="wv-report-table">
-            <tr><td>Assigned Hazard</td><td>${sim.monsterKind === 'librarian' ? 'The Librarian' : 'Gary "The Walker"'}</td></tr>
+            <tr><td>Assigned Hazard</td><td>${sim.monsterKind === 'librarian' ? 'Eleanor (The Librarian)' : 'Gary (Contractor 404)'}</td></tr>
             <tr><td>Fuses Installed</td><td>${sim.stats.fusesInstalled} / 5 (${sim.stats.fusesCollected} found)</td></tr>
-            <tr><td>Broken Weapons "Discharged"</td><td>${sim.stats.weaponsFired}</td></tr>
+            <tr><td>Evidence Tapes Recovered</td><td>${sim.stats.cardsCollected} / 4</td></tr>
             <tr><td>Successful Decoys</td><td>${sim.stats.successfulDecoys}</td></tr>
             <tr><td>Time on Site</td><td>${timeStr}</td></tr>
             <tr class="wv-total-row"><td>POSTHUMOUS PAYOUT</td><td>${sim.stats.score.toLocaleString()} PTS</td></tr>
           </table>
           <div class="wv-btn-row">
             <button class="wv-primary-btn" id="wv-retry-btn" type="button">CLOCK BACK IN [R]</button>
-            <button class="wv-secondary-btn" id="wv-end-title-btn" type="button">SWITCH SHIFT</button>
+            <button class="wv-secondary-btn" id="wv-end-title-btn" type="button">SWITCH CHAPTER</button>
           </div>
         </div>
       `;
     } else {
       const zeroSmack = sim.stats.flashlightSmacks === 0 ? '+500 PTS' : '0 PTS';
+      const unlockedLessons = sim.warrantyCards
+        .filter((c) => c.collected && EVIDENCE_TAPE_META[c.id])
+        .map((c) => {
+          const m = EVIDENCE_TAPE_META[c.id];
+          return `<div>• <b>${m.lessonTitle}:</b> ${m.lessonSummary}</div>`;
+        })
+        .join('');
+
       this.endOverlay.innerHTML = `
-        <div class="wv-folder">
+        <div class="wv-folder" style="max-width:640px">
           <div class="wv-stamp green">FORM 1099-B — PAID IN FULL</div>
-          <div class="wv-title" style="font-size:32px">CONTRACTOR INCIDENT REPORT</div>
-          <div class="wv-subtitle">
-            Exit Shutter successfully powered and Archive wing sealed. Please return all remaining rubber chickens to Dispatch by 08:00.
+          <div class="wv-title" style="font-size:30px">CONTRACTOR INCIDENT REPORT</div>
+          <div class="wv-lesson-seal">
+            <div class="wv-lesson-seal-tag">THE FINE PRINT DECODED — ARCHIVE LESSON UNLOCKED</div>
+            <div class="wv-lesson-seal-quote">
+              "Read what you sign — and stop waiting for perfect tools. Composure, awareness, and creative mastery of a flawed kit beat blind obedience every time."
+            </div>
+            ${unlockedLessons ? `<div class="wv-lesson-list">${unlockedLessons}</div>` : ''}
           </div>
           <table class="wv-report-table">
-            <tr><td>Containment Target</td><td>${sim.monsterKind === 'librarian' ? 'The Librarian' : 'Gary "The Walker"'}</td></tr>
+            <tr><td>Containment Target</td><td>${sim.monsterKind === 'librarian' ? 'Eleanor (The Librarian)' : 'Gary (Contractor 404)'}</td></tr>
             <tr><td>Fuses Installed</td><td>5 / 5</td></tr>
-            <tr><td>Broken Weapons "Discharged"</td><td>${sim.stats.weaponsFired}</td></tr>
+            <tr><td>Evidence Tapes Recovered</td><td>${sim.stats.cardsCollected} / 4</td></tr>
             <tr><td>Successful Decoy Lures</td><td>${sim.stats.successfulDecoys}</td></tr>
-            <tr><td>Flashlight Smacks (Zero-Smack Bonus)</td><td>${sim.stats.flashlightSmacks} (${zeroSmack})</td></tr>
-            <tr><td>Warranty Cards Audited</td><td>${sim.stats.cardsCollected} / 4</td></tr>
-            <tr><td>Involuntary Screams</td><td>${sim.stats.screams}</td></tr>
+            <tr><td>Zero-Smack Bonus</td><td>${sim.stats.flashlightSmacks} smacks (${zeroSmack})</td></tr>
             <tr><td>Escape Time</td><td>${timeStr}</td></tr>
             <tr class="wv-total-row"><td>TOTAL CONTRACTOR SCORE</td><td>${sim.stats.score.toLocaleString()} PTS</td></tr>
           </table>
           <div class="wv-btn-row">
             <button class="wv-primary-btn" id="wv-retry-btn" type="button" style="background:#166e39;border-color:#0b3b1e;box-shadow:0 4px 0 #0b3b1e">PLAY AGAIN [R]</button>
-            <button class="wv-secondary-btn" id="wv-end-title-btn" type="button">TRY OTHER SHIFT</button>
+            <button class="wv-secondary-btn" id="wv-end-title-btn" type="button">TRY CHAPTER ${sim.monsterKind === 'librarian' ? 'II (GARY)' : 'I (LIBRARIAN)'}</button>
           </div>
         </div>
       `;

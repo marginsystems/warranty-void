@@ -8,8 +8,25 @@
  *   for razor-sharp horror-comedy contrast.
  */
 
+import { getSubtitleAtTime, VOICE_LINES, type VoiceChannel, type VoiceLineId, type VoiceLineSpec } from '../story/story-script.ts';
+
+export interface ActiveVoiceTransmission {
+  id: VoiceLineId;
+  channel: VoiceChannel;
+  speaker: string;
+  badge: string;
+  title: string;
+  subtitle: string;
+  progress: number; // 0..1
+  level: number; // 0..1 live waveform energy
+}
+
 const ELEVENLABS_SFX = {
   ambience: './audio/ambience_archive.mp3',
+  rainAmbience: './audio/rain_storm_ambience.mp3',
+  radioSquelch: './audio/radio_squelch.mp3',
+  tapeClick: './audio/tape_click.mp3',
+  shutterKlaxon: './audio/shutter_klaxon.mp3',
   shush1: './audio/librarian_shush_1.mp3',
   shush2: './audio/librarian_shush_2.mp3',
   jumpscare: './audio/monster_jumpscare.mp3',
@@ -42,20 +59,41 @@ export class ArchiveAudioEngine {
   private masterGain: GainNode | null = null;
   private reverbInput: GainNode | null = null;
   private ambienceGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
   private heartbeatGain: GainNode | null = null;
   private breathGain: GainNode | null = null;
   private breathPanner: StereoPannerNode | null = null;
   private droneGain: GainNode | null = null;
+  private radioBus: GainNode | null = null;
+  private tapeBus: GainNode | null = null;
+  private voiceAnalyser: AnalyserNode | null = null;
+  private voiceTimeData: Uint8Array<ArrayBuffer> | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private readonly rawBuffers = new Map<SfxKey, ArrayBuffer>();
   private readonly decodedBuffers = new Map<SfxKey, AudioBuffer>();
+  private readonly rawVoiceBuffers = new Map<VoiceLineId, ArrayBuffer>();
+  private readonly decodedVoiceBuffers = new Map<VoiceLineId, AudioBuffer>();
+  private readonly inflightVoices = new Map<VoiceLineId, Promise<AudioBuffer | null>>();
   private preloadPromise: Promise<void> | null = null;
+  private voicePreloadStarted = false;
   private decodingStarted = false;
+
+  private activeVoice: {
+    id: VoiceLineId;
+    spec: VoiceLineSpec;
+    elapsed: number;
+    duration: number;
+    source: AudioBufferSourceNode | null;
+    token: number;
+  } | null = null;
+  private readonly voiceQueue: VoiceLineId[] = [];
+  private voiceTokenCounter = 0;
 
   private muted = false;
   private started = false;
   private ambienceStarted = false;
+  private rainStarted = false;
   private heartbeatStarted = false;
   private breathStarted = false;
   private heartbeatFallbackAccum = 0;
@@ -117,6 +155,16 @@ export class ArchiveAudioEngine {
       src.buffer = ambBuf;
       src.loop = true;
       src.connect(this.ambienceGain);
+      src.start();
+    }
+
+    const rainBuf = this.decodedBuffers.get('rainAmbience');
+    if (rainBuf && !this.rainStarted && this.rainGain) {
+      this.rainStarted = true;
+      const src = ctx.createBufferSource();
+      src.buffer = rainBuf;
+      src.loop = true;
+      src.connect(this.rainGain);
       src.start();
     }
 
@@ -209,8 +257,64 @@ export class ArchiveAudioEngine {
 
     // Dedicated continuous horror beds (ElevenLabs loops fade in seamlessly once decoded!)
     this.ambienceGain = ctx.createGain();
-    this.ambienceGain.gain.value = 0.42;
+    this.ambienceGain.gain.value = 0.40;
     this.ambienceGain.connect(master);
+
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0.16;
+    this.rainGain.connect(master);
+
+    // Voice Analyser for real-time animated comms waveform bars in the HUD!
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.smoothingTimeConstant = 0.65;
+    analyser.connect(master);
+    this.voiceAnalyser = analyser;
+    this.voiceTimeData = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+
+    // Walkie-Talkie Radio DSP Bus (Mara — crisp bandpass + vocal presence warmth!)
+    const radioIn = ctx.createGain();
+    radioIn.gain.value = 1.05;
+    const radioHp = ctx.createBiquadFilter();
+    radioHp.type = 'highpass';
+    radioHp.frequency.value = 310;
+    const radioLp = ctx.createBiquadFilter();
+    radioLp.type = 'lowpass';
+    radioLp.frequency.value = 4100;
+    const radioPeak = ctx.createBiquadFilter();
+    radioPeak.type = 'peaking';
+    radioPeak.frequency.value = 1650;
+    radioPeak.Q.value = 1.1;
+    radioPeak.gain.value = 3.2;
+    radioIn.connect(radioHp);
+    radioHp.connect(radioLp);
+    radioLp.connect(radioPeak);
+    radioPeak.connect(analyser);
+    this.radioBus = radioIn;
+
+    // Vintage Dictaphone Tape DSP Bus (Archivist Vance — warm analog coloration + hall reverb tail!)
+    const tapeIn = ctx.createGain();
+    tapeIn.gain.value = 1.05;
+    const tapeHp = ctx.createBiquadFilter();
+    tapeHp.type = 'highpass';
+    tapeHp.frequency.value = 210;
+    const tapeLp = ctx.createBiquadFilter();
+    tapeLp.type = 'lowpass';
+    tapeLp.frequency.value = 4700;
+    const tapeWarm = ctx.createBiquadFilter();
+    tapeWarm.type = 'peaking';
+    tapeWarm.frequency.value = 980;
+    tapeWarm.Q.value = 0.9;
+    tapeWarm.gain.value = 2.4;
+    const tapeRev = ctx.createGain();
+    tapeRev.gain.value = 0.18;
+    tapeIn.connect(tapeHp);
+    tapeHp.connect(tapeLp);
+    tapeLp.connect(tapeWarm);
+    tapeWarm.connect(analyser);
+    tapeWarm.connect(tapeRev);
+    tapeRev.connect(revIn);
+    this.tapeBus = tapeIn;
 
     this.heartbeatGain = ctx.createGain();
     this.heartbeatGain.gain.value = 0.0001;
@@ -368,12 +472,185 @@ export class ArchiveAudioEngine {
     this.playSample('thunder', { volume: 0.62, rate: 0.88 + Math.random() * 0.14, reverbSend: 0.45, lowpassHz: 1800 });
   }
 
+  /** Pre-fetch priority voice lines cleanly in background (never blocks 3D boot!). */
+  preloadVoiceBuffers(): void {
+    if (this.voicePreloadStarted) return;
+    this.voicePreloadStarted = true;
+    // Prioritize intro briefings first, then remaining story calls & tapes sequentially in small batches
+    const ordered: VoiceLineId[] = [
+      'mara_intro_librarian',
+      'mara_intro_gary',
+      'mara_fuse_1',
+      'vance_tape_1',
+      'mara_fuse_2',
+      'vance_tape_2',
+      'mara_fuse_3',
+      'vance_tape_3',
+      'mara_fuse_4',
+      'vance_tape_4',
+      'mara_shutter_open',
+      'mara_escape_epilogue',
+      'mara_death_signoff',
+    ];
+    let cursor = 0;
+    const runWorker = async () => {
+      while (cursor < ordered.length) {
+        const id = ordered[cursor++];
+        if (this.rawVoiceBuffers.has(id) || this.decodedVoiceBuffers.has(id)) continue;
+        try {
+          const res = await fetch(VOICE_LINES[id].url);
+          if (!res.ok) continue;
+          const ab = await res.arrayBuffer();
+          this.rawVoiceBuffers.set(id, ab);
+        } catch {
+          // Non-fatal offline fallback — subtitles still run cleanly!
+        }
+      }
+    };
+    void Promise.all([runWorker(), runWorker()]);
+  }
+
+  private async ensureVoiceDecoded(id: VoiceLineId): Promise<AudioBuffer | null> {
+    if (!this.ctx) return null;
+    const existing = this.decodedVoiceBuffers.get(id);
+    if (existing) return existing;
+    const pending = this.inflightVoices.get(id);
+    if (pending) return pending;
+
+    const task = (async () => {
+      try {
+        let raw = this.rawVoiceBuffers.get(id);
+        if (!raw) {
+          const res = await fetch(VOICE_LINES[id].url);
+          if (!res.ok) return null;
+          raw = await res.arrayBuffer();
+          this.rawVoiceBuffers.set(id, raw);
+        }
+        if (!this.ctx) return null;
+        const decoded = await this.ctx.decodeAudioData(raw.slice(0));
+        this.decodedVoiceBuffers.set(id, decoded);
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        this.inflightVoices.delete(id);
+      }
+    })();
+
+    this.inflightVoices.set(id, task);
+    return task;
+  }
+
   /**
-   * Drives live spatialized horror beds:
-   * - Dark haunted archive room ambience (swells with dread)
-   * - ElevenLabs heartbeat pounding as monster closes within 11m
-   * - ElevenLabs wet guttural breathing panned to the monster when within 6.8m!
-   * - Psychological dread director (distant wood scratches, creaks, whispers in the shadows)
+   * Plays an ElevenLabs voiceover through either the Walkie-Talkie Radio DSP bus or Vintage Dictaphone
+   * Tape bus, with automatic background ambient ducking & non-overlapping queue management!
+   */
+  playVoiceLine(id: VoiceLineId, opts: { interrupt?: boolean } = {}): void {
+    const spec = VOICE_LINES[id];
+    if (!spec) return;
+
+    if (opts.interrupt) {
+      this.voiceQueue.length = 0;
+      this.stopVoice(false);
+    } else if (this.activeVoice) {
+      if (this.activeVoice.id === id) return;
+      if (!this.voiceQueue.includes(id)) {
+        if (this.voiceQueue.length >= 2) this.voiceQueue.shift();
+        this.voiceQueue.push(id);
+      }
+      return;
+    }
+
+    this.startVoiceNow(spec);
+  }
+
+  private startVoiceNow(spec: VoiceLineSpec): void {
+    const token = ++this.voiceTokenCounter;
+    this.activeVoice = {
+      id: spec.id,
+      spec,
+      elapsed: 0,
+      duration: spec.durationSec,
+      source: null,
+      token,
+    };
+
+    // Authentic radio squelch chirp or mechanical tape deck clunk on open!
+    if (spec.channel === 'radio') {
+      this.playSample('radioSquelch', { volume: 0.34, rate: 1.02 });
+    } else {
+      this.playSample('tapeClick', { volume: 0.56, rate: 1.0 });
+    }
+
+    if (!this.ctx) return;
+    void this.ensureVoiceDecoded(spec.id).then((buf) => {
+      if (!buf || !this.ctx || !this.activeVoice || this.activeVoice.token !== token) return;
+      const dest = spec.channel === 'radio' ? this.radioBus : this.tapeBus;
+      if (!dest) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(dest);
+      const offset = Math.min(Math.max(0, this.activeVoice.elapsed), Math.max(0, buf.duration - 0.1));
+      this.activeVoice.duration = Math.max(spec.durationSec, buf.duration + 0.15);
+      this.activeVoice.source = src;
+      src.start(this.ctx.currentTime + 0.08, offset);
+    });
+  }
+
+  stopVoice(playTailClick = false): void {
+    const cur = this.activeVoice;
+    if (cur) {
+      if (cur.source) {
+        try {
+          cur.source.stop();
+        } catch {
+          // Already ended
+        }
+      }
+      if (playTailClick && cur.spec.channel === 'radio') {
+        this.playSample('radioSquelch', { volume: 0.24, rate: 0.88 });
+      }
+      this.activeVoice = null;
+    }
+  }
+
+  isVoiceActive(): boolean {
+    return this.activeVoice !== null;
+  }
+
+  getActiveTransmission(): ActiveVoiceTransmission | null {
+    const cur = this.activeVoice;
+    if (!cur) return null;
+
+    let level = 0;
+    if (this.voiceAnalyser && this.voiceTimeData && cur.source && !this.muted) {
+      this.voiceAnalyser.getByteTimeDomainData(this.voiceTimeData);
+      let sum = 0;
+      for (let i = 0; i < this.voiceTimeData.length; i++) {
+        const v = (this.voiceTimeData[i] - 128) / 128;
+        sum += v * v;
+      }
+      level = Math.min(1, Math.sqrt(sum / this.voiceTimeData.length) * 4.4);
+    } else {
+      // Smooth synthetic syllable envelope when muted or awaiting audio unlock
+      level = 0.28 + 0.52 * Math.abs(Math.sin(cur.elapsed * 9.5) * Math.cos(cur.elapsed * 4.3));
+    }
+
+    return {
+      id: cur.id,
+      channel: cur.spec.channel,
+      speaker: cur.spec.speaker,
+      badge: cur.spec.badge,
+      title: cur.spec.title,
+      subtitle: getSubtitleAtTime(cur.spec, cur.elapsed),
+      progress: Math.min(1, cur.elapsed / Math.max(0.5, cur.duration)),
+      level,
+    };
+  }
+
+  /**
+   * Drives live spatialized horror beds, rain storm swells, automatic voice ducking,
+   * and queued radio/tape transmission playback!
    */
   updateAmbient(
     dt: number,
@@ -381,15 +658,35 @@ export class ArchiveAudioEngine {
     monsterDist: number,
     monsterRelX = 0,
     isPlaying = false,
+    nearWindows01 = 0,
+    inCutscene = false,
   ): void {
+    // Advance active voice transmission timer & drain queue even when muted/headless!
+    if (this.activeVoice) {
+      this.activeVoice.elapsed += dt;
+      if (this.activeVoice.elapsed >= this.activeVoice.duration + 0.35) {
+        this.stopVoice(true);
+        const nextId = this.voiceQueue.shift();
+        if (nextId) {
+          this.startVoiceNow(VOICE_LINES[nextId]);
+        }
+      }
+    }
+
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
+    const duck = this.activeVoice ? 0.56 : 1.0;
 
     if (this.droneGain) {
-      this.droneGain.gain.setTargetAtTime(0.032 + danger * 0.11, now, 0.14);
+      this.droneGain.gain.setTargetAtTime((0.032 + danger * 0.10) * duck, now, 0.14);
     }
     if (this.ambienceGain) {
-      this.ambienceGain.gain.setTargetAtTime(isPlaying ? 0.38 + danger * 0.22 : 0.24, now, 0.25);
+      const baseAmb = isPlaying ? 0.36 + danger * 0.20 : inCutscene ? 0.34 : 0.24;
+      this.ambienceGain.gain.setTargetAtTime(baseAmb * duck, now, 0.22);
+    }
+    if (this.rainGain) {
+      const baseRain = inCutscene ? 0.24 : isPlaying ? 0.13 + nearWindows01 * 0.16 : 0.18;
+      this.rainGain.gain.setTargetAtTime(baseRain * duck, now, 0.25);
     }
 
     // Proximity ElevenLabs panicked heartbeat loop!
@@ -876,6 +1173,7 @@ export class ArchiveAudioEngine {
   }
 
   playShutterOpen(): void {
+    this.playSample('shutterKlaxon', { volume: 0.78, rate: 0.96, reverbSend: 0.55 });
     if (this.playSample('shutterGrind', { volume: 0.85, rate: 0.95, reverbSend: 0.45 })) {
       return;
     }
@@ -962,6 +1260,7 @@ export class ArchiveAudioEngine {
   }
 
   dispose(): void {
+    this.stopVoice(false);
     this.stopHoldMusic();
     if (this.ctx) {
       void this.ctx.close();

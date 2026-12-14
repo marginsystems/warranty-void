@@ -4,13 +4,17 @@
 
 [![Listed on Open Web Arcade](https://openwebarcade.com/badge.svg)](https://openwebarcade.com/games/warranty-void)
 
-**A Cycles-baked first-person comedy-horror stealth game where the monster is real, the dread is real, and every weapon issued to you is a hilarious piece of defective contractor junk.**
+**A fully voiced Cycles-baked first-person comedy-horror stealth story (`v2.0.0 Director's Cut`) with in-engine 3D cutscenes, ElevenLabs voice acting, discoverable Archivist Evidence Tapes, and defective contractor gear you must master to survive.**
 
 ![Warranty Void — Confetti Shotgun vs. The Librarian](docs/cover.jpg)
 
-| Gary "The Walker" — Frozen Mid-Pose | Dark Archive Corridor — Flashlight & Flag Pistol |
+| In-Engine 3D Intro Cutscene & Mara Radio Comms | Archivist Evidence Tape Deck & Live Dictaphone Comms |
 | --- | --- |
-| ![Gary frozen mid-pose](docs/gary-jazz-hands.jpg) | ![Dark archive corridor flashlight](docs/fuse-breaker.jpg) |
+| ![Opening 3D cutscene](docs/cutscene-intro.jpg) | ![Evidence tape deck and comms HUD](docs/comms-tape.jpg) |
+
+| Gary "The Walker" — Frozen Mid-Pose | 60A Exit Breaker Panel & Rubber Chicken |
+| --- | --- |
+| ![Gary frozen mid-pose](docs/gary-jazz-hands.jpg) | ![Breaker panel and rubber chicken](docs/fuse-breaker.jpg) |
 
 You are the night-shift employee of the cheapest monster-removal contractor in town, locked inside the **Grand Municipal Archive**. Find **5 glowing ceramic fuses**, slot them into the **South Exit Shutter Breaker Panel**, and escape before your shift gets terminated.
 
@@ -23,7 +27,13 @@ None of your weapons can kill the monster — **every defect is a tactical tool*
 - **Contractor Flashlight (`F`)** — Real-time shadows & volumetric beam, except the battery sputters and dies every ~28 seconds. Press `F` to **SMACK** it back to life (very loud!).
 - **Contractor Support Hotline (`E` at Reception Desk)** — Dials the manufacturer for 14 seconds of tinny lo-fi elevator hold music that hypnotizes the monster (`+300 Hold-Music Hypnosis`).
 
-## Two Selectable Night Shifts
+## Director's Cut Storyline & Features (`v2.0.0`)
+
+- **Full ElevenLabs Voice Cast & Diegetic Audio Mixing:** Dispatch handler **Mara** (`Ch-04` walkie-talkie bandpass DSP + radio squelch) guides Contractor #409 across all 5 fuse relays and climax sequences, while **Archivist Arthur Vance** (vintage Bakelite dictaphone tape DSP + hall reverb) reveals the tragic origins of Eleanor and Contractor 404 across **4 discoverable Evidence Tapes**.
+- **4 In-Engine 3D Cutscenes (Skippable `[SPACE]`):** Seamless letterboxed Chapter I & Chapter II opening camera dollies (including Gary's blink-teleport reveal), the Fuse 5 **Shutter Breach** climax, and the **Escape Epilogue** stepping outside into the midnight rain as the steel shutter slams shut behind you.
+- **Interactive Story Codex & Fine Print Lesson:** Review and replay collected Archivist Evidence Tapes anytime from the `[P]` Pause Codex, and unlock the full *"Read What You Sign / Master the Broken Kit"* epilogue dossier on escape.
+
+## Two Selectable Chapters
 
 1. **Shift 1 — The Librarian:** 2.52m gaunt Victorian nightmare phantom with a blood-seeped blindfolded skull, articulated unhinging jaw lined with jagged teeth, cracked-open grimoire halo, ragged mourning shroud, and spidery clawed arms. Stalks with an asymmetrical dragging limp, peeks around dark bookcases, snaps her neck with audible bone cracks, stops to raise a skeletal finger and **SHUSH** every noise before sprinting, and gets mesmerized by confetti and elevator hold music.
 2. **Shift 2 — Gary "The Walker":** 2.56m emaciated hollow-socketed skeletal horror in a grimy contractor hi-vis vest and crooked *"HELLO MY NAME IS: GARY"* lanyard badge. Moves **ONLY** while unobserved or during involuntary eye blinks — rushing forward with rapid clattering strides that cut dead into uncanny frozen poses the instant he enters your beam.
@@ -51,13 +61,13 @@ None of your weapons can kill the monster — **every defect is a tactical tool*
 - **Zero-Freeze Runtime Architecture:** Constant WebGL light counts (intensity-modulated permanent fuse, lightning & flashlight lights), unified lightmap shader cache key, startup GPU program pre-compilation (`renderer.compile`), and pre-allocated pools for breaker sparks, acoustic rings, and projectiles keep frame times locked at `60 FPS` (`16.8 ms` max frame time) during item pickups and blackouts.
 - Custom **AgX Punchy** filmic post-processing pipeline with heavy claustrophobic fog & vignette, blood-red proximity danger perimeter, midnight lightning flash bleed, 35mm dark grain, eyelid blink shutter, and VHS trauma glitch tearing during the close-up jumpscare sequence.
 - Deterministic 2D `NavGrid` A* pathfinding + line-of-sight string-pulling (`src/sim/nav.ts`) and 3D swept rigid-body projectile bouncing (`src/sim/physics.ts`).
-- **Hybrid Horror + Slapstick Audio Engine (`src/audio/archive-audio.ts`):** 24 bespoke **ElevenLabs** horror sound effects (haunted archive ambience, electrical blackout power-down, phantom behind-ear whispers, distant thunder, heavy book slams, shelf nail scrapes, wet proximity breathing, frantic heartbeat, guttural shushes, neck cracks, spatial footsteps, and jumpscare shriek) routed through a dark stereo reverb bus, paired with real-time procedural WebAudio synthesis for the broken contractor weapons.
+- **Hybrid ElevenLabs Voice + Horror + Slapstick Audio Engine (`src/audio/archive-audio.ts`):** **41 bespoke ElevenLabs MP3 assets** (`28` horror/ambient/cinematic SFX including midnight rain storm, walkie-talkie squelch, dictaphone tape clicks, and shutter breach klaxon + `13` full ElevenLabs voiceover lines for Mara and Archivist Vance) with real-time radio/tape DSP filtering, automatic ambient ducking, live HUD waveform analyzer, dark archive stereo reverb bus, and procedural broken-weapon foley.
 
 ## Development
 
 ```bash
 npm install
-npm test          # Runs 8 headless simulation & AI unit tests
+npm test          # Runs 12 headless simulation, story & cutscene unit tests
 npm run typecheck # Strict TypeScript verification
 npm run dev       # Starts Vite dev server on http://localhost:5202
 npm run build     # Builds production bundle into dist/

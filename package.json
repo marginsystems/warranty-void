@@ -1,10 +1,10 @@
 {
   "name": "warranty-void",
   "private": true,
-  "version": "1.2.0",
+  "version": "2.0.0",
   "license": "MIT",
   "type": "module",
-  "description": "Cycles-baked first-person comedy-horror stealth game where every monster-removal weapon is hilariously defective.",
+  "description": "Director's Cut first-person comedy-horror stealth story with ElevenLabs voice acting, 3D cutscenes, and Cycles-baked gothic visuals.",
   "scripts": {
     "dev": "vite --port 5202",
     "build": "tsc -p tsconfig.json && vite build",

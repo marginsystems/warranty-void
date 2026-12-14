@@ -143,6 +143,30 @@ const SOUNDS = [
     prompt_influence: 0.5,
     text: 'Deep rolling ominous distant midnight thunder rumbling outside tall gothic windows with subtle cold rain against glass, atmospheric gothic horror, no music',
   },
+  {
+    file: 'rain_storm_ambience.mp3',
+    duration_seconds: 14.0,
+    prompt_influence: 0.5,
+    text: 'Steady muffled midnight rain pattering softly against tall antique glass library windows with gentle cold wind draft outside, seamless dark gothic storm ambience, no music, no thunder',
+  },
+  {
+    file: 'radio_squelch.mp3',
+    duration_seconds: 0.65,
+    prompt_influence: 0.6,
+    text: 'Short crisp analog walkie talkie push to talk radio static squelch chirp click, clean tactical handheld radio sound effect',
+  },
+  {
+    file: 'tape_click.mp3',
+    duration_seconds: 1.0,
+    prompt_influence: 0.6,
+    text: 'Tactile mechanical vintage microcassette dictaphone play button clunk click followed by brief soft analog tape reel whir',
+  },
+  {
+    file: 'shutter_klaxon.mp3',
+    duration_seconds: 2.4,
+    prompt_influence: 0.55,
+    text: 'Heavy industrial electrical breaker power surge chime and low resonant metallic vault unlock tone reverberating in a dark concrete corridor',
+  },
 ];
 
 async function generateOne(spec) {

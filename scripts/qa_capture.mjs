@@ -115,6 +115,22 @@ await page.waitForTimeout(180);
 await page.screenshot({ path: path.join(OUT, '06_jumpscare.png') });
 console.log('[QA] Saved 06_jumpscare.png');
 
+// 5c. Director's Cut Cinematic Intro, Live Dictaphone Comms HUD & Escape Epilogue Cutscene!
+await page.evaluate(() => window.__WARRANTY_VOID__.stageShot('intro'));
+await page.waitForTimeout(450);
+await page.screenshot({ path: path.join(OUT, '07_cutscene_intro.png') });
+console.log('[QA] Saved 07_cutscene_intro.png');
+
+await page.evaluate(() => window.__WARRANTY_VOID__.stageShot('comms_tape'));
+await page.waitForTimeout(450);
+await page.screenshot({ path: path.join(OUT, '08_comms_tape.png') });
+console.log('[QA] Saved 08_comms_tape.png');
+
+await page.evaluate(() => window.__WARRANTY_VOID__.stageShot('epilogue'));
+await page.waitForTimeout(450);
+await page.screenshot({ path: path.join(OUT, '09_cutscene_epilogue.png') });
+console.log('[QA] Saved 09_cutscene_epilogue.png');
+
 // 6. ZERO-FREEZE ITEM PICKUP STRESS BENCHMARK (Measures max frame time across all 5 fuse pickups, card pickup, breaker install & flashlight toggle!)
 const freezeStats = await page.evaluate(() => new Promise((resolve) => {
   const api = window.__WARRANTY_VOID__;
@@ -131,6 +147,7 @@ const freezeStats = await page.evaluate(() => new Promise((resolve) => {
     ...sim.fuses.map((f) => () => { sim.player.x = f.x; sim.player.z = f.z; window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); }),
     () => { const c = sim.warrantyCards[0]; sim.player.x = c.x; sim.player.z = c.z; window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); },
     () => { sim.player.x = sim.layout.breakerPanel.interactPos.x; sim.player.z = sim.layout.breakerPanel.interactPos.z; window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); },
+    () => { api.skipCutscene(); },
     () => { sim.player.flashlightOn = false; },
     () => { window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyF' })); },
     () => { sim.triggerBlackoutSurge([]); sim.lightningIntensity = 1.0; },
@@ -170,8 +187,12 @@ await page.waitForTimeout(1050);
 await page.screenshot({ path: path.join(OUT, 'cover_raw.png') });
 console.log('[QA] Saved cover_raw.png');
 
+// Wait briefly for all background voiceover + SFX preloads to finish
+for (let i = 0; i < 20 && audio200.size < 41; i++) {
+  await page.waitForTimeout(150);
+}
 await browser.close();
-console.log(`[QA] ElevenLabs Audio MP3s loaded HTTP 200: ${audio200.size}/24`);
+console.log(`[QA] ElevenLabs Audio MP3s loaded HTTP 200: ${audio200.size}/41 (28 SFX + 13 Voiceovers)`);
 
 if (errors.length > 0) {
   console.error('[QA] Console/Page errors:', errors);

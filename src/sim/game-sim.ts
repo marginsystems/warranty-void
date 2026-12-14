@@ -1,6 +1,7 @@
 import { buildColliders, hasLineOfSight, LAYOUT, resolveCircleCollisions } from './layout.ts';
 import { NavGrid } from './nav.ts';
 import { stepProjectile } from './physics.ts';
+import { EVIDENCE_TAPE_META } from '../story/story-script.ts';
 import type {
   AABB2D,
   ConfettiZone,
@@ -510,11 +511,15 @@ export class WarrantyVoidSim {
       });
     }
 
-    // 5. Warranty Cards
+    // 5. Archive Evidence Tapes & Warranty Dossiers
     for (const c of this.warrantyCards) {
       if (c.collected) continue;
       const d = Math.hypot(c.x - p.x, c.z - p.z);
-      consider(d, 2.1, { kind: 'card', id: c.id, label: `[E] Read Warranty Card (${c.item})`, x: c.x, y: c.y, z: c.z });
+      const tapeMeta = EVIDENCE_TAPE_META[c.id];
+      const promptLabel = tapeMeta
+        ? `[E] Play ${tapeMeta.tapeNum} — "${tapeMeta.title}"`
+        : `[E] Read Warranty Card (${c.item})`;
+      consider(d, 2.25, { kind: 'card', id: c.id, label: promptLabel, x: c.x, y: c.y, z: c.z });
     }
 
     return best ? (best as { dist: number; prompt: InteractPrompt }).prompt : null;
@@ -593,8 +598,8 @@ export class WarrantyVoidSim {
         c.collected = true;
         this.stats.cardsCollected++;
         this.stats.score += 75;
-        this.stats.lastActionCause = 'Paused Mid-Shift to Read the Fine Print';
-        events.push({ type: 'card_pickup', x: c.x, y: c.y, z: c.z, points: 75, label: c.text });
+        this.stats.lastActionCause = 'Paused Mid-Shift to Listen to Archivist Vance';
+        events.push({ type: 'card_pickup', x: c.x, y: c.y, z: c.z, points: 75, label: c.text, cardId: c.id });
         return prompt;
       }
     }

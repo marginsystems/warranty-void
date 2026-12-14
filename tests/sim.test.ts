@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { CutsceneDirector } from '../src/render/cutscene-director.ts';
 import { WarrantyVoidSim, NOISE_RADII, type PlayerInput } from '../src/sim/game-sim.ts';
 import { LAYOUT } from '../src/sim/layout.ts';
 import type { SimEvent } from '../src/sim/types.ts';
+import { CARD_TO_TAPE_ID, EVIDENCE_TAPE_META, getSubtitleAtTime, VOICE_LINES } from '../src/story/story-script.ts';
 
 function idleInput(yaw = 0): PlayerInput {
   return { forward: 0, right: 0, yaw, pitch: 0, sprint: false, crouch: false };
@@ -331,4 +334,67 @@ test('Corner-peeking Librarian reacts immediately with neck-crack and spot sting
   assert.ok(evs.some((e) => e.type === 'monster_spot'), 'Spotting peeking Librarian must fire horror spot sting');
   assert.ok(evs.some((e) => e.type === 'monster_neck_crack'), 'Caught peeking Librarian must snap her neck');
   assert.equal(sim.monster.lurkPauseTimer, 0, 'Spotting peeking Librarian breaks her lurk pause');
+});
+
+test('All 4 Archive Evidence Tapes map to voiced Archivist Vance recordings with timed subtitle cues', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  sim.reset('librarian', 'playing');
+  sim.monster.x = 10.0;
+  sim.monster.z = -7.5;
+
+  for (const card of sim.warrantyCards) {
+    const tapeId = CARD_TO_TAPE_ID[card.id];
+    assert.ok(tapeId && VOICE_LINES[tapeId], `Missing voice line for ${card.id}`);
+    assert.ok(EVIDENCE_TAPE_META[card.id], `Missing codex metadata for ${card.id}`);
+
+    const spec = VOICE_LINES[tapeId];
+    assert.equal(spec.channel, 'tape');
+    assert.ok(getSubtitleAtTime(spec, 0).length > 10);
+    assert.ok(getSubtitleAtTime(spec, spec.durationSec).length > 10);
+
+    sim.player.x = card.x;
+    sim.player.z = card.z;
+    const evs: SimEvent[] = [];
+    const prompt = sim.interact(evs);
+    assert.equal(prompt?.kind, 'card');
+    assert.ok(evs.some((e) => e.type === 'card_pickup' && e.cardId === card.id));
+  }
+  assert.equal(sim.stats.cardsCollected, 4);
+});
+
+test('CutsceneDirector plays intro/breach/epilogue beats cleanly and restores fair spawn on skip/finish', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
+  sim.reset('librarian', 'playing');
+  const cam = new THREE.PerspectiveCamera(68, 16 / 9, 0.06, 48);
+  const director = new CutsceneDirector();
+
+  let completedKind: string | null = null;
+  director.start('intro_librarian', sim, (k) => {
+    completedKind = k;
+  });
+  assert.equal(director.isActive(), true);
+
+  // Step through entire intro cutscene in 0.5s increments
+  let sawLightningCue = false;
+  let sawNeckCrackCue = false;
+  for (let i = 0; i < 34; i++) {
+    const out = director.update(0.5, cam, sim);
+    if (out.cues.includes('lightning')) sawLightningCue = true;
+    if (out.cues.includes('neck_crack')) sawNeckCrackCue = true;
+    if (!out.active) break;
+  }
+  assert.equal(director.isActive(), false);
+  assert.equal(completedKind, 'intro_librarian');
+  assert.ok(sawLightningCue && sawNeckCrackCue, 'Intro cutscene must trigger lightning & neck-crack choreography cues');
+  assert.equal(sim.monster.x, LAYOUT.monsterSpawns.librarian.x, 'Monster must return to fair spawn after intro');
+  assert.equal(sim.monster.z, LAYOUT.monsterSpawns.librarian.z);
+
+  // Verify Gary intro blink-teleport & instant skip safety
+  sim.reset('gary', 'playing');
+  director.start('intro_gary', sim);
+  for (let i = 0; i < 15; i++) director.update(0.5, cam, sim);
+  assert.ok(sim.monster.z > -2.0, 'Gary must jump closer during intro blink reveal');
+  director.skip(sim, cam);
+  assert.equal(director.isActive(), false);
+  assert.equal(sim.monster.z, LAYOUT.monsterSpawns.gary.z, 'Skipping Gary intro must restore fair spawn');
 });

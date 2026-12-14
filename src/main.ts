@@ -4,6 +4,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { ArchiveAudioEngine } from './audio/archive-audio.ts';
 import { reportContractorScore, reportEscapeSpeedrun, resetScoreReporter } from './game/owa-bridge.ts';
+import { CutsceneDirector, type CutsceneFrameOutput } from './render/cutscene-director.ts';
 import { applyCyclesLightmapsToArchive, loadCyclesLightMaps } from './render/lightmap-material.ts';
 import { MonsterVisualRig } from './render/monster-rig.ts';
 import { createHorrorPostPipeline } from './render/post-pipeline.ts';
@@ -12,6 +13,7 @@ import { WorldDynamicObjects } from './render/world-objects.ts';
 import { WarrantyVoidSim } from './sim/game-sim.ts';
 import { LAYOUT } from './sim/layout.ts';
 import type { ArchiveManifest, MonsterKind, SimEvent, WeaponId } from './sim/types.ts';
+import { CARD_TO_TAPE_ID, EVIDENCE_TAPE_META, type VoiceLineId } from './story/story-script.ts';
 import { ContractorHud } from './ui/contractor-hud.ts';
 import './ui/styles.css';
 
@@ -31,28 +33,39 @@ async function boot(): Promise<void> {
   // 0. Mount title HUD immediately & yield one paint frame so first-paint NEVER sits blank while WebGL/textures init!
   const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
   const audio = new ArchiveAudioEngine();
+  const cutscene = new CutsceneDirector();
   let jumpscareTimer = 0;
+  let deathSignoffPending = false;
   let requestLock = () => {};
-  let startShift = (_kind: MonsterKind) => {};
+  let startShift = (_kind: MonsterKind, _withIntro = false) => {};
+  let skipActiveCutscene = () => {};
 
   const hud = new ContractorHud(app, {
-    onStartShift: (kind) => startShift(kind),
+    onStartShift: (kind, withIntro) => startShift(kind, withIntro),
     onResume: () => {
       if (sim.mode === 'paused') {
         sim.mode = 'playing';
         requestLock();
       }
     },
-    onRestart: () => startShift(sim.monsterKind),
+    onRestart: () => startShift(sim.monsterKind, false),
     onToggleMute: () => {
       const m = audio.toggleMute();
       hud.setMuted(m);
     },
     onReturnTitle: () => {
       audio.stopHoldMusic();
+      audio.stopVoice(false);
+      cutscene.cancel();
       jumpscareTimer = 0;
+      deathSignoffPending = false;
       sim.reset(sim.monsterKind, 'title');
       document.exitPointerLock?.();
+    },
+    onSkipCutscene: () => skipActiveCutscene(),
+    onReplayTape: (voiceId: VoiceLineId) => {
+      audio.ensureStarted();
+      audio.playVoiceLine(voiceId, { interrupt: true });
     },
   });
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -104,6 +117,9 @@ async function boot(): Promise<void> {
   let flashWhiteout = 0;
   let blinkShutter = 0;
   let titlePanAngle = 0;
+  let strafeTilt = 0;
+  let pickupDip = 0;
+  const spokenFuseMilestones = new Set<number>();
   const JUMPSCARE_DUR = 0.95;
   const tmpFacePos = new THREE.Vector3();
   const tmpCamPos = new THREE.Vector3();
@@ -124,28 +140,58 @@ async function boot(): Promise<void> {
     }
   };
 
-  startShift = (kind: MonsterKind) => {
+  skipActiveCutscene = () => {
+    if (!cutscene.isActive()) return;
+    const activeKind = cutscene.getKind();
+    cutscene.skip(sim, camera);
+    if (activeKind === 'intro_librarian' || activeKind === 'intro_gary' || activeKind === 'shutter_breach') {
+      audio.stopVoice(true);
+      yaw = sim.player.yaw;
+      pitch = sim.player.pitch;
+      requestLock();
+    }
+  };
+
+  startShift = (kind: MonsterKind, withIntro = false) => {
     if (!assetsReady) return;
     audio.ensureStarted();
     audio.stopHoldMusic();
+    audio.stopVoice(false);
+    cutscene.cancel();
     resetScoreReporter();
     sim.reset(kind, 'playing');
+    spokenFuseMilestones.clear();
     hud.clearTransient();
     yaw = sim.player.yaw;
     pitch = 0;
     flashWhiteout = 0;
     blinkShutter = 0;
+    strafeTilt = 0;
+    pickupDip = 0;
     jumpscareTimer = 0;
+    deathSignoffPending = false;
     lastBatterySputterSound = -10;
     camera.fov = 68;
     camera.updateProjectionMatrix();
-    requestLock();
-    hud.showCaption(
-      kind === 'librarian'
-        ? 'DISPATCH: 5 fuses to power the exit shutter. First fuse is on the Foyer console to your left.'
-        : 'DISPATCH: 5 fuses to power the exit shutter. Do not take your eyes off Gary.',
-      4.2,
-    );
+
+    if (withIntro) {
+      const introKind = kind === 'librarian' ? 'intro_librarian' : 'intro_gary';
+      const voiceId: VoiceLineId = kind === 'librarian' ? 'mara_intro_librarian' : 'mara_intro_gary';
+      cutscene.start(introKind, sim, () => {
+        yaw = sim.player.yaw;
+        pitch = 0;
+        requestLock();
+      });
+      audio.playVoiceLine(voiceId, { interrupt: true });
+    } else {
+      requestLock();
+      hud.showCaption(
+        kind === 'librarian'
+          ? 'DISPATCH: 5 fuses to power the exit shutter. First fuse is on the Foyer console to your left.'
+          : 'DISPATCH: 5 fuses to power the exit shutter. Do not take your eyes off Gary.',
+        4.2,
+      );
+    }
   };
 
   document.addEventListener('pointerlockchange', () => {
@@ -154,7 +200,7 @@ async function boot(): Promise<void> {
 
   let dragging = false;
   renderer.domElement.addEventListener('mousedown', (e) => {
-    if (sim.mode !== 'playing') return;
+    if (sim.mode !== 'playing' || cutscene.isActive()) return;
     audio.ensureStarted();
     if (!pointerLocked) {
       requestLock();
@@ -169,7 +215,7 @@ async function boot(): Promise<void> {
   });
 
   window.addEventListener('mousemove', (e) => {
-    if (sim.mode !== 'playing') return;
+    if (sim.mode !== 'playing' || cutscene.isActive()) return;
     if (!pointerLocked && !dragging) return;
     const sens = 0.0022;
     yaw -= e.movementX * sens;
@@ -305,25 +351,57 @@ async function boot(): Promise<void> {
           break;
         case 'fuse_pickup':
           audio.playFuseChime(false);
+          pickupDip = 1.0;
           hud.showBonusToast(`+100 FUSE (${sim.stats.fusesCollected}/5)`, 2.0);
           reportContractorScore(sim.stats.score);
           break;
-        case 'fuse_install':
+        case 'fuse_install': {
           audio.playFuseChime(true);
+          pickupDip = 0.85;
           worldObjects.triggerBreakerSpark(sim.stats.fusesInstalled - 1);
           hud.showBonusToast(`+${ev.points} BREAKER FUSE`, 2.2);
           reportContractorScore(sim.stats.score);
+
+          // Trigger Mara's voiced story progression calls on Fuses 1..4!
+          const count = sim.stats.fusesInstalled;
+          if (count >= 1 && count <= 4 && !spokenFuseMilestones.has(count)) {
+            spokenFuseMilestones.add(count);
+            const fuseVoices: Record<number, VoiceLineId> = {
+              1: 'mara_fuse_1',
+              2: 'mara_fuse_2',
+              3: 'mara_fuse_3',
+              4: 'mara_fuse_4',
+            };
+            audio.playVoiceLine(fuseVoices[count], { interrupt: false });
+            // Dramatic voltage-spike blackout flicker right as Mara says "whoa, voltage spike!" on Fuse 2!
+            if (count === 2) {
+              sim.blackoutTimer = Math.max(sim.blackoutTimer, 2.7);
+              sim.flashlightSurgeTimer = 0.65;
+              audio.playBlackoutSurge();
+            }
+          }
           break;
+        }
         case 'shutter_open':
           audio.playShutterOpen();
-          hud.showCaption('EXIT SHUTTER RISING — RUN TO THE SOUTH FOYER!', 4.0);
+          cutscene.start('shutter_breach', sim);
+          audio.playVoiceLine('mara_shutter_open', { interrupt: true });
           break;
-        case 'card_pickup':
-          audio.playFuseChime(false);
-          hud.showBonusToast('+75 WARRANTY CARD', 2.0);
-          hud.showCaption(ev.label || 'Warranty Void.', 3.8);
+        case 'card_pickup': {
+          pickupDip = 0.75;
+          const tapeVoice = ev.cardId ? CARD_TO_TAPE_ID[ev.cardId] : undefined;
+          const tapeMeta = ev.cardId ? EVIDENCE_TAPE_META[ev.cardId] : undefined;
+          if (tapeVoice) {
+            audio.playVoiceLine(tapeVoice, { interrupt: true });
+            hud.showBonusToast(`+75 ${tapeMeta ? tapeMeta.tapeNum : 'EVIDENCE TAPE'}`, 2.4);
+          } else {
+            audio.playFuseChime(false);
+            hud.showBonusToast('+75 WARRANTY CARD', 2.0);
+            hud.showCaption(ev.label || 'Warranty Void.', 3.8);
+          }
           reportContractorScore(sim.stats.score);
           break;
+        }
         case 'decoy_bonus':
           hud.showBonusToast(ev.label || 'DECOY BONUS!', 2.4);
           reportContractorScore(sim.stats.score);
@@ -336,19 +414,26 @@ async function boot(): Promise<void> {
           break;
         case 'player_caught':
           audio.stopHoldMusic();
+          audio.stopVoice(false);
+          cutscene.cancel();
           document.exitPointerLock?.();
           if (sim.stats.caughtByMonster) {
-            // Visceral 0.95s monster face-lunge jumpscare + ElevenLabs shriek before dry HR death screen!
+            // Visceral 0.95s monster face-lunge jumpscare + ElevenLabs shriek before Mara's radio sign-off!
             jumpscareTimer = JUMPSCARE_DUR;
+            deathSignoffPending = true;
             audio.playJumpscare();
             // Snap monster straight facing the player for maximum close-up terror!
             sim.monster.yaw = Math.atan2(sim.player.x - sim.monster.x, sim.player.z - sim.monster.z);
+          } else {
+            audio.playVoiceLine('mara_death_signoff', { interrupt: true });
           }
           reportContractorScore(sim.stats.score);
           break;
         case 'player_escaped':
           audio.stopHoldMusic();
           document.exitPointerLock?.();
+          cutscene.start('escape_epilogue', sim);
+          audio.playVoiceLine('mara_escape_epilogue', { interrupt: true });
           reportContractorScore(sim.stats.score);
           reportEscapeSpeedrun(sim.stats.elapsedSec);
           break;
@@ -399,6 +484,11 @@ async function boot(): Promise<void> {
       return;
     }
 
+    if (cutscene.isActive() && (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape')) {
+      skipActiveCutscene();
+      return;
+    }
+
     if (e.code === 'KeyP' || e.code === 'Escape') {
       if (sim.mode === 'playing') {
         sim.mode = 'paused';
@@ -411,11 +501,11 @@ async function boot(): Promise<void> {
     }
 
     if (e.code === 'KeyR' && (sim.mode === 'playing' || sim.mode === 'dead' || sim.mode === 'won' || sim.mode === 'paused')) {
-      startShift(sim.monsterKind);
+      startShift(sim.monsterKind, false);
       return;
     }
 
-    if (sim.mode !== 'playing') return;
+    if (sim.mode !== 'playing' || cutscene.isActive()) return;
 
     if (e.code === 'Digit1') sim.selectWeapon('flag_pistol');
     if (e.code === 'Digit2') sim.selectWeapon('confetti_shotgun');
@@ -470,8 +560,9 @@ async function boot(): Promise<void> {
       envPromise,
       monsterRig.load(gltfLoader),
     ]);
-    // Stream all 24 ElevenLabs horror SFX right after 3D visual assets land (zero bandwidth contention on boot!)
+    // Stream all 28 ElevenLabs horror/ambient SFX & 13 voiceovers right after 3D visual assets land (zero boot contention!)
     void audio.preloadBuffers();
+    audio.preloadVoiceBuffers();
 
     if (envHdr) {
       const pmrem = new THREE.PMREMGenerator(renderer);
@@ -502,15 +593,31 @@ async function boot(): Promise<void> {
   (window as unknown as Record<string, unknown>).__WARRANTY_VOID__ = {
     sim,
     isReady: () => assetsReady,
-    startShift: (kind: MonsterKind = 'librarian') => startShift(kind),
+    startShift: (kind: MonsterKind = 'librarian', withIntro = false) => startShift(kind, withIntro),
+    skipCutscene: () => skipActiveCutscene(),
+    isCutsceneActive: () => cutscene.isActive(),
     setHudHidden: (hidden: boolean) => {
       hud.root.style.display = hidden ? 'none' : '';
     },
     stageShot: (
-      preset: 'hall' | 'confetti_monster' | 'breaker' | 'death' | 'win' | 'gary_jazz' | 'jumpscare' | 'cover',
+      preset:
+        | 'hall'
+        | 'confetti_monster'
+        | 'breaker'
+        | 'death'
+        | 'win'
+        | 'gary_jazz'
+        | 'jumpscare'
+        | 'cover'
+        | 'intro'
+        | 'comms_tape'
+        | 'epilogue',
     ) => {
       hud.root.style.display = '';
+      cutscene.cancel();
+      audio.stopVoice(false);
       jumpscareTimer = 0;
+      deathSignoffPending = false;
       if (preset === 'cover') {
         startShift('librarian');
         hud.root.style.display = 'none';
@@ -632,17 +739,45 @@ async function boot(): Promise<void> {
         sim.stats.caughtByMonster = false;
         sim.mode = 'dead';
       } else if (preset === 'win') {
-        startShift('librarian');
+        startShift('librarian', false);
         sim.stats.fusesInstalled = 5;
         sim.stats.fusesCollected = 5;
         sim.stats.weaponsFired = 9;
         sim.stats.successfulDecoys = 5;
         sim.stats.cardsCollected = 3;
+        sim.warrantyCards[0].collected = true;
+        sim.warrantyCards[1].collected = true;
+        sim.warrantyCards[3].collected = true;
         sim.stats.flashlightSmacks = 0;
         sim.stats.screams = 1;
         sim.stats.elapsedSec = 184;
         sim.stats.score = 3989;
         sim.mode = 'won';
+      } else if (preset === 'intro') {
+        startShift('librarian', true);
+        // Fast-forward slightly into the dramatic Chapter I title + Reading Hall glide!
+        cutscene.update(2.2, camera, sim);
+      } else if (preset === 'comms_tape') {
+        startShift('librarian', false);
+        // Position player looking closely at the Vintage Dictaphone Tape Deck on the Reception Desk!
+        sim.player.x = 4.35;
+        sim.player.z = 7.45;
+        yaw = -0.32;
+        pitch = -0.34;
+        sim.player.yaw = yaw;
+        sim.player.pitch = pitch;
+        sim.monster.x = -7.0;
+        sim.monster.z = -5.0;
+        audio.playVoiceLine('vance_tape_1', { interrupt: true });
+      } else if (preset === 'epilogue') {
+        startShift('librarian', false);
+        sim.stats.fusesInstalled = 5;
+        sim.shutterOpen = true;
+        sim.shutterProgress = 1.0;
+        sim.mode = 'won';
+        cutscene.start('escape_epilogue', sim);
+        audio.playVoiceLine('mara_escape_epilogue', { interrupt: true });
+        cutscene.update(6.0, camera, sim);
       }
     },
   };
@@ -679,8 +814,12 @@ async function boot(): Promise<void> {
     elapsedClock += dt;
 
     let scareAmount = 0;
+    let csOut: CutsceneFrameOutput | null = null;
     const monsterDist = Math.hypot(sim.player.x - sim.monster.x, sim.player.z - sim.monster.z);
-    const rawDanger = sim.mode === 'playing' ? THREE.MathUtils.clamp(1 - (monsterDist - 1.5) / 10.5, 0, 1) : 0.08;
+    const rawDanger =
+      sim.mode === 'playing' && !cutscene.isActive()
+        ? THREE.MathUtils.clamp(1 - (monsterDist - 1.5) / 10.5, 0, 1)
+        : 0.08;
 
     if (jumpscareTimer > 0) {
       jumpscareTimer = Math.max(0, jumpscareTimer - dt);
@@ -704,6 +843,22 @@ async function boot(): Promise<void> {
       camera.rotation.z += Math.sin(elapsedClock * 85.0) * 0.16 * scareAmount;
       camera.fov = 56;
       camera.updateProjectionMatrix();
+
+      if (jumpscareTimer <= 0 && deathSignoffPending) {
+        deathSignoffPending = false;
+        audio.playVoiceLine('mara_death_signoff', { interrupt: true });
+      }
+    } else if (cutscene.isActive()) {
+      csOut = cutscene.update(dt, camera, sim);
+      for (const cue of csOut.cues) {
+        if (cue === 'lightning') audio.playDistantThunder();
+        else if (cue === 'neck_crack') audio.playNeckCrack(0.3, 3.0);
+        else if (cue === 'spot_sting') audio.playHorrorSpotSting(3.2, elapsedClock);
+        else if (cue === 'blink') audio.playLightFlickerBuzz(0, 1.5);
+        else if (cue === 'shutter_slam') audio.playShutterOpen();
+        else if (cue === 'flashlight_click') audio.playFlashlightSmack();
+      }
+      monsterRig.update(sim.monster, elapsedClock, dt, 0, true);
     } else if (sim.mode === 'playing') {
       if (keys.has('ArrowLeft')) yaw += 2.0 * dt;
       if (keys.has('ArrowRight')) yaw -= 2.0 * dt;
@@ -722,18 +877,26 @@ async function boot(): Promise<void> {
         audio.playLightFlickerBuzz(0, 1.0);
       }
 
-      // Adrenaline tunnel-vision FOV tightening & panicked breathing camera sway
+      // Adrenaline tunnel-vision FOV tightening, strafe roll tilt, & tactile pickup dip
       const targetFov = 68 - rawDanger * 6.5;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5.0);
         camera.updateProjectionMatrix();
       }
 
+      const targetStrafeTilt = -rgt * (sim.player.crouching ? 0.011 : 0.022);
+      strafeTilt += (targetStrafeTilt - strafeTilt) * Math.min(1, dt * 10.0);
+      pickupDip = Math.max(0, pickupDip - dt * 4.5);
+      const dipY = -Math.sin(pickupDip * Math.PI) * 0.055;
+
       const bobAmt = Math.min(1, sim.player.speed / 4.0) * (sim.player.sprinting ? 0.055 : 0.032);
       const breathRate = 2.0 + rawDanger * 4.5;
       const breathSway = Math.sin(elapsedClock * breathRate) * (0.004 + rawDanger * 0.008);
-      const bobY = Math.sin(sim.player.bobPhase) * bobAmt + breathSway;
-      const bobRoll = Math.cos(sim.player.bobPhase * 0.5) * bobAmt * 0.45 + Math.sin(elapsedClock * 18.0) * rawDanger * rawDanger * 0.012;
+      const bobY = Math.sin(sim.player.bobPhase) * bobAmt + breathSway + dipY;
+      const bobRoll =
+        Math.cos(sim.player.bobPhase * 0.5) * bobAmt * 0.45 +
+        strafeTilt +
+        Math.sin(elapsedClock * 18.0) * rawDanger * rawDanger * 0.012;
       camera.position.set(sim.player.x, sim.player.y + bobY, sim.player.z);
       camera.rotation.set(sim.player.pitch, sim.player.yaw, bobRoll, 'YXZ');
 
@@ -759,31 +922,51 @@ async function boot(): Promise<void> {
       monsterRig.update(sim.monster, elapsedClock, dt, 0);
     }
 
+    const inCutscene = Boolean(csOut && csOut.active);
+    const titleStormPulse =
+      sim.mode === 'title' && Math.sin(elapsedClock * 0.42) > 0.985
+        ? Math.max(0, (Math.sin(elapsedClock * 0.42) - 0.985) / 0.015) * 0.42
+        : 0;
+    const effLightning = Math.max(sim.lightningIntensity, csOut?.lightningOverride ?? 0, titleStormPulse);
+
     // Modulate cold midnight HemisphereLight during lightning flashes (ZERO extra directional-light shader cost!)
-    hemi.intensity = 0.055 + sim.lightningIntensity * 0.85;
-    hemi.color.setHex(sim.lightningIntensity > 0.05 ? 0x9ec4ff : 0x283a5c);
+    hemi.intensity = 0.055 + effLightning * 0.85;
+    hemi.color.setHex(effLightning > 0.05 ? 0x9ec4ff : 0x283a5c);
 
     // Update First-Person Viewmodels & Dynamic World Objects
-    const showFp = sim.mode === 'playing' && jumpscareTimer <= 0;
+    const showFp =
+      (sim.mode === 'playing' && jumpscareTimer <= 0 && !inCutscene) || Boolean(csOut && csOut.showFlashlight);
     const surgeDip = sim.flashlightSurgeTimer > 0 ? Math.min(1, sim.flashlightSurgeTimer / 0.5) : 0;
     viewmodels.update(sim.player, elapsedClock, dt, showFp, rawDanger, surgeDip);
-    worldObjects.update(sim, exitSignMat, lampBulbs, elapsedClock, dt, sim.lightningIntensity);
+    worldObjects.update(sim, exitSignMat, lampBulbs, elapsedClock, dt, effLightning, csOut?.shutterOverride ?? null);
 
     const pulse = 0.72 + 0.28 * Math.sin(elapsedClock * (3.8 + rawDanger * 10.0));
     const danger = Math.min(1, rawDanger * pulse + scareAmount * 0.75);
 
-    const targetBlink = sim.player.blinkTimer > 0 ? 1.0 : 0.0;
+    const targetBlink = Math.max(sim.player.blinkTimer > 0 ? 1.0 : 0.0, csOut?.blinkOverride ?? 0);
     blinkShutter += (targetBlink - blinkShutter) * Math.min(1, dt * 26.0);
     flashWhiteout = Math.max(0, flashWhiteout - dt * 1.6);
 
-    // Spatial relative X of monster for wet guttural proximity breathing!
+    // Spatial relative X of monster & proximity to north storm windows / open south doorway
     const pRightX = Math.cos(sim.player.yaw);
     const pRightZ = -Math.sin(sim.player.yaw);
     const monsterRelX = (sim.monster.x - sim.player.x) * pRightX + (sim.monster.z - sim.player.z) * pRightZ;
-    audio.updateAmbient(dt, rawDanger, monsterDist, monsterRelX, sim.mode === 'playing');
+    const nearNorthWin = THREE.MathUtils.clamp((-sim.player.z - 2.0) / 6.5, 0, 1);
+    const nearSouthExit = sim.shutterOpen ? THREE.MathUtils.clamp((sim.player.z - 5.5) / 3.5, 0, 1) : 0;
+    const nearWindows01 = Math.max(nearNorthWin, nearSouthExit);
+    audio.updateAmbient(
+      dt,
+      rawDanger,
+      monsterDist,
+      monsterRelX,
+      sim.mode === 'playing' && !inCutscene,
+      nearWindows01,
+      inCutscene,
+    );
 
-    const prompt = sim.mode === 'playing' ? sim.getNearestInteractable() : null;
-    hud.update(sim, prompt, dt, jumpscareTimer > 0);
+    const prompt = sim.mode === 'playing' && !inCutscene ? sim.getNearestInteractable() : null;
+    const transmission = audio.getActiveTransmission();
+    hud.update(sim, prompt, dt, jumpscareTimer > 0, csOut, transmission);
 
     post.render({
       time: elapsedClock,
@@ -791,8 +974,15 @@ async function boot(): Promise<void> {
       scare: scareAmount,
       blink: blinkShutter,
       flash: flashWhiteout,
-      lightning: sim.lightningIntensity,
-      exposure: jumpscareTimer > 0 ? 1.42 : sim.mode === 'title' ? 1.32 : 1.12,
+      lightning: effLightning,
+      exposure:
+        jumpscareTimer > 0
+          ? 1.42
+          : inCutscene && csOut
+            ? csOut.exposureOverride
+            : sim.mode === 'title'
+              ? 1.32
+              : 1.12,
     });
     if (swGl2) {
       swFence = swGl2.fenceSync(swGl2.SYNC_GPU_COMMANDS_COMPLETE, 0);

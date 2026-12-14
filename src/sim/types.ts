@@ -209,6 +209,7 @@ export interface SimEvent {
   radius?: number;
   points?: number;
   label?: string;
+  cardId?: string;
   kind?: NoiseKind;
   sprinting?: boolean;
 }
