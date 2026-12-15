@@ -839,6 +839,103 @@ export class WorldDynamicObjects {
       plane.rotation.x = 0.52;
       this.group.add(plane);
     }
+
+    // 9E. Flashlight-Revealed Contractor #401–#408 Chalk & Dried-Blood Wall Warnings (Environmental Storytelling!)
+    const warnings: Array<{
+      line1: string;
+      line2: string;
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      blood?: boolean;
+    }> = [
+      {
+        line1: 'READ SECTION 4(B)',
+        line2: 'EVERY WEAPON IS BROKEN — USE THE NOISE',
+        x: -3.45,
+        y: 1.40,
+        z: 3.81,
+        rotY: 0,
+        blood: true,
+      },
+      {
+        line1: 'DIAL THE DESK PHONE',
+        line2: 'EVEN THE DEAD HATE HOLD MUSIC  — #408',
+        x: 3.45,
+        y: 1.40,
+        z: 3.81,
+        rotY: 0,
+      },
+      {
+        line1: 'SHE HEARS THE FLASHLIGHT',
+        line2: 'CROUCH [C] IN THE DARK — CONFETTI WORKS',
+        x: -5.21,
+        y: 1.58,
+        z: -5.0,
+        rotY: -Math.PI * 0.5,
+        blood: true,
+      },
+      {
+        line1: "DON'T BLINK",
+        line2: '404 MOVES THE SECOND YOU LOOK AWAY',
+        x: 5.21,
+        y: 1.56,
+        z: -5.0,
+        rotY: Math.PI * 0.5,
+        blood: true,
+      },
+    ];
+
+    for (const w of warnings) {
+      const wc2 = document.createElement('canvas');
+      wc2.width = 512;
+      wc2.height = 192;
+      const ctx = wc2.getContext('2d')!;
+      ctx.clearRect(0, 0, 512, 192);
+      // Subtle scratched distress frame
+      ctx.save();
+      ctx.translate(256, 96);
+      ctx.rotate(-0.035);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      const mainCol = w.blood ? 'rgba(128, 22, 18, 0.84)' : 'rgba(214, 202, 174, 0.72)';
+      const subCol = w.blood ? 'rgba(112, 20, 16, 0.76)' : 'rgba(198, 184, 152, 0.66)';
+
+      // Rough double-pass hand-scrawled chalk/blood stroke
+      ctx.font = '900 34px "Courier New", monospace';
+      ctx.fillStyle = mainCol;
+      ctx.fillText(w.line1, 0, -20);
+      ctx.fillStyle = 'rgba(20, 8, 6, 0.25)';
+      ctx.fillText(w.line1, 2, -18);
+
+      // Jagged frantic underline
+      ctx.strokeStyle = mainCol;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-195, 6);
+      ctx.quadraticCurveTo(-40, 2, 195, 9);
+      ctx.stroke();
+
+      ctx.font = '700 17px "Courier New", monospace';
+      ctx.fillStyle = subCol;
+      ctx.fillText(w.line2, 0, 36);
+      ctx.restore();
+
+      const wTex = new THREE.CanvasTexture(wc2);
+      wTex.colorSpace = THREE.SRGBColorSpace;
+      const wMat = new THREE.MeshLambertMaterial({
+        map: wTex,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      });
+      const wMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 0.66), wMat);
+      wMesh.position.set(w.x, w.y, w.z);
+      wMesh.rotation.y = w.rotY;
+      this.group.add(wMesh);
+    }
   }
 
   /** Spawns a brief 0.42s darting shadow apparition across a nearby corridor for psychological fakeouts! */

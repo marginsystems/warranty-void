@@ -8,6 +8,10 @@ export type VoiceLineId =
   | 'mara_shutter_open'
   | 'mara_escape_epilogue'
   | 'mara_death_signoff'
+  | 'mara_first_confetti'
+  | 'mara_first_chicken'
+  | 'mara_first_phone'
+  | 'mara_flashlight_smack'
   | 'vance_tape_1'
   | 'vance_tape_2'
   | 'vance_tape_3'
@@ -282,6 +286,66 @@ export const VOICE_LINES: Record<VoiceLineId, VoiceLineSpec> = {
     cues: [
       { at: 0.0, text: "Final Tape. If you're still breathing in this room, contractor, stop praying for better gear." },
       { at: 5.6, text: 'Read the room. Read the fine print. Even a broken tool beats blind obedience.' },
+    ],
+  },
+  mara_first_confetti: {
+    id: 'mara_first_confetti',
+    url: './audio/voice/mara_first_confetti.mp3',
+    channel: 'radio',
+    speaker: 'MARA // DISPATCH CH-04',
+    badge: 'CH-04 RADIO',
+    title: 'FIELD REPORT — CONFETTI',
+    durationSec: 8.8,
+    fullText:
+      "Wait — did you just blast a Victorian phantom with party confetti? ...Hold on, she's actually staring at it! Pure genius, 409.",
+    cues: [
+      { at: 0.0, text: 'Wait — did you just blast a Victorian phantom with party confetti?' },
+      { at: 4.3, text: "...Hold on, she's actually staring at it! Pure genius, 409." },
+    ],
+  },
+  mara_first_chicken: {
+    id: 'mara_first_chicken',
+    url: './audio/voice/mara_first_chicken.mp3',
+    channel: 'radio',
+    speaker: 'MARA // DISPATCH CH-04',
+    badge: 'CH-04 RADIO',
+    title: 'LOGISTICS AUDIT',
+    durationSec: 7.5,
+    fullText:
+      "A tactical rubber chicken. Logistics billed the city four hundred dollars for that squeak — and somehow it's keeping you alive.",
+    cues: [
+      { at: 0.0, text: 'A tactical rubber chicken. Logistics billed the city $400 for that squeak...' },
+      { at: 4.5, text: "...and somehow it's keeping you alive." },
+    ],
+  },
+  mara_first_phone: {
+    id: 'mara_first_phone',
+    url: './audio/voice/mara_first_phone.mp3',
+    channel: 'radio',
+    speaker: 'MARA // DISPATCH CH-04',
+    badge: 'CH-04 RADIO',
+    title: 'HOTLINE INTERCEPT',
+    durationSec: 7.5,
+    fullText:
+      'Oh, smart move! Putting a haunted archive on infinite customer-support hold. Turns out even the dead hate elevator music.',
+    cues: [
+      { at: 0.0, text: 'Oh, smart move! Putting a haunted archive on infinite customer-support hold.' },
+      { at: 4.4, text: 'Turns out even the dead hate elevator music.' },
+    ],
+  },
+  mara_flashlight_smack: {
+    id: 'mara_flashlight_smack',
+    url: './audio/voice/mara_flashlight_smack.mp3',
+    channel: 'radio',
+    speaker: 'MARA // DISPATCH CH-04',
+    badge: 'CH-04 RADIO',
+    title: 'ACOUSTIC WARNING',
+    durationSec: 7.0,
+    fullText:
+      'Easy! Smacking that flashlight echoes through the whole wing. Next time, crouch and listen before you swing.',
+    cues: [
+      { at: 0.0, text: 'Easy! Smacking that flashlight echoes through the whole wing.' },
+      { at: 3.6, text: 'Next time, crouch and listen before you swing.' },
     ],
   },
 };

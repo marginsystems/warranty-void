@@ -398,3 +398,23 @@ test('CutsceneDirector plays intro/breach/epilogue beats cleanly and restores fa
   assert.equal(director.isActive(), false);
   assert.equal(sim.monster.z, LAYOUT.monsterSpawns.gary.z, 'Skipping Gary intro must restore fair spawn');
 });
+
+test('All 17 ElevenLabs voice lines (including 4 reactive Mara callouts) have valid URLs, durations, and timed cues', () => {
+  const reactiveIds = [
+    'mara_first_confetti',
+    'mara_first_chicken',
+    'mara_first_phone',
+    'mara_flashlight_smack',
+  ] as const;
+  const allEntries = Object.values(VOICE_LINES);
+  assert.equal(allEntries.length, 17, 'Expected 17 total voiced story & reactive lines');
+  for (const spec of allEntries) {
+    assert.ok(spec.url.startsWith('./audio/voice/') && spec.url.endsWith('.mp3'));
+    assert.ok(spec.durationSec >= 5.0, `Unexpectedly short duration on ${spec.id}`);
+    assert.ok(spec.cues.length >= 1, `Missing subtitle cues on ${spec.id}`);
+    assert.ok(getSubtitleAtTime(spec, 0).length > 5);
+  }
+  for (const rid of reactiveIds) {
+    assert.equal(VOICE_LINES[rid].channel, 'radio');
+  }
+});

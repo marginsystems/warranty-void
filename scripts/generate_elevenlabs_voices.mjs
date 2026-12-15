@@ -126,6 +126,38 @@ const LINES = [
     style: 0.40,
     text: "Final Tape. If you're still breathing in this room, contractor, stop praying for better gear. Read the room. Read the fine print. Even a broken tool beats blind obedience.",
   },
+  {
+    file: 'mara_first_confetti.mp3',
+    voiceId: VOICE_MARA,
+    stability: 0.40,
+    similarity_boost: 0.78,
+    style: 0.52,
+    text: "Wait — did you just blast a Victorian phantom with party confetti? ...Hold on, she's actually staring at it! Pure genius, four-oh-nine.",
+  },
+  {
+    file: 'mara_first_chicken.mp3',
+    voiceId: VOICE_MARA,
+    stability: 0.44,
+    similarity_boost: 0.78,
+    style: 0.48,
+    text: "A tactical rubber chicken. Logistics billed the city four hundred dollars for that squeak — and somehow it's keeping you alive.",
+  },
+  {
+    file: 'mara_first_phone.mp3',
+    voiceId: VOICE_MARA,
+    stability: 0.42,
+    similarity_boost: 0.78,
+    style: 0.50,
+    text: "Oh, smart move! Putting a haunted archive on infinite customer-support hold. Turns out even the dead hate elevator music.",
+  },
+  {
+    file: 'mara_flashlight_smack.mp3',
+    voiceId: VOICE_MARA,
+    stability: 0.44,
+    similarity_boost: 0.78,
+    style: 0.45,
+    text: "Easy! Smacking that flashlight echoes through the whole wing. Next time, crouch and listen before you swing.",
+  },
 ];
 
 async function generateOne(spec) {

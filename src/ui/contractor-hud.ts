@@ -33,6 +33,7 @@ export interface HudCallbacks {
   onRestart: () => void;
   onToggleMute: () => void;
   onReturnTitle: () => void;
+  onPlayOtherChapter: (nextKind: MonsterKind) => void;
   onSkipCutscene: () => void;
   onReplayTape: (voiceId: VoiceLineId) => void;
 }
@@ -58,6 +59,8 @@ export class ContractorHud {
   private readonly composureLabelEl: HTMLSpanElement;
   private readonly composurePctEl: HTMLSpanElement;
   private readonly composureFillEl: HTMLDivElement;
+  private readonly noiseStateEl: HTMLSpanElement;
+  private readonly noisePips: HTMLDivElement[];
 
   private readonly slotEls: Record<WeaponId, HTMLDivElement>;
   private readonly weaponNameEl: HTMLSpanElement;
@@ -152,6 +155,16 @@ export class ContractorHud {
             </div>
           </div>
           <div class="wv-smack-alert hidden" id="wv-smack-alert">PRESS [F] TO SMACK FLASHLIGHT!</div>
+          <div class="wv-noise-row">
+            <span class="wv-noise-label">SOUND: <span class="wv-noise-state" id="wv-noise-state">QUIET</span></span>
+            <div class="wv-noise-bars" id="wv-noise-bars">
+              <div class="wv-noise-pip"></div>
+              <div class="wv-noise-pip"></div>
+              <div class="wv-noise-pip"></div>
+              <div class="wv-noise-pip"></div>
+              <div class="wv-noise-pip"></div>
+            </div>
+          </div>
         </div>
 
         <div class="wv-weapon-card">
@@ -247,6 +260,11 @@ export class ContractorHud {
             <div class="wv-codex-heading">ARCHIVIST ARTHUR VANCE — RECOVERED EVIDENCE TAPES</div>
             <div id="wv-codex-list"></div>
           </div>
+          <div class="wv-contract-clause">
+            <b>CONTRACT §4(b) — THE FINE PRINT:</b> All issued gear is provided AS-IS, WARRANTY VOID. Distraction noise
+            is billed as "tactical leverage." Contractor waives all claims involving blind archivists, unblinking
+            predecessors (#404), or expired surplus ordnance.
+          </div>
           <div class="wv-controls-box" style="margin-top:8px;margin-bottom:12px">
             <b>WASD</b> Move &nbsp;|&nbsp; <b>SHIFT</b> Sprint &nbsp;|&nbsp; <b>C</b> Silent Crouch &nbsp;|&nbsp; <b>1–4</b> Broken Tools<br/>
             <b>F</b> Smack Flashlight &nbsp;|&nbsp; <b>E</b> Fuse / Evidence Tape / Support Phone &nbsp;|&nbsp; <b>M</b> Mute &nbsp;|&nbsp; <b>R</b> Retry
@@ -281,6 +299,8 @@ export class ContractorHud {
     this.composureLabelEl = this.root.querySelector('#wv-comp-label')!;
     this.composurePctEl = this.root.querySelector('#wv-comp-pct')!;
     this.composureFillEl = this.root.querySelector('#wv-comp-fill')!;
+    this.noiseStateEl = this.root.querySelector('#wv-noise-state')!;
+    this.noisePips = Array.from(this.root.querySelectorAll('#wv-noise-bars .wv-noise-pip'));
 
     this.slotEls = {
       flag_pistol: this.root.querySelector('[data-w="flag_pistol"]')!,
@@ -467,7 +487,6 @@ export class ContractorHud {
       this.fusePipsEl.innerHTML = pipsHtml;
 
       if (sim.shutterOpen) {
-        this.objectiveHintEl.textContent = 'SHUTTER RISING — SPRINT OUT THE SOUTH EXIT!';
         this.objectiveHintEl.style.color = '#146e38';
       } else if (held > 0) {
         this.objectiveHintEl.textContent = `Slot ${held} fuse${held > 1 ? 's' : ''} into the South Exit Breaker Panel`;
@@ -476,6 +495,30 @@ export class ContractorHud {
         this.objectiveHintEl.textContent = `Find ${5 - inst} ceramic fuse${5 - inst === 1 ? '' : 's'} & uncover Archive Tapes`;
         this.objectiveHintEl.style.color = '#821818';
       }
+    }
+
+    // Live Exit Shutter directional bearing during breach escape climax!
+    if (sim.shutterOpen) {
+      const dx = sim.layout.exitShutter.x - sim.player.x;
+      const dz = sim.layout.exitShutter.z - sim.player.z;
+      const distM = Math.max(1, Math.round(Math.hypot(dx, dz)));
+      // Forward vector is (-sin(yaw), -cos(yaw)); right vector is (cos(yaw), -sin(yaw))
+      const fx = -Math.sin(sim.player.yaw);
+      const fz = -Math.cos(sim.player.yaw);
+      const rx = Math.cos(sim.player.yaw);
+      const rz = -Math.sin(sim.player.yaw);
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      const dotF = (dx * fx + dz * fz) / len;
+      const dotR = (dx * rx + dz * rz) / len;
+      const dirLabel =
+        dotF > 0.65
+          ? '▲ EXIT AHEAD'
+          : dotF < -0.65
+            ? '▼ EXIT BEHIND'
+            : dotR > 0
+              ? '► EXIT RIGHT'
+              : '◄ EXIT LEFT';
+      this.objectiveHintEl.textContent = `${dirLabel} — SOUTH SHUTTER (${distM}m)`;
     }
 
     // 2. Diegetic Interaction Prompt (diffed!)
@@ -502,6 +545,39 @@ export class ContractorHud {
     const compPct = Math.round(sim.player.composure * 100);
     this.composurePctEl.textContent = `${compPct}%`;
     this.composureFillEl.style.width = `${compPct}%`;
+
+    // 3B. Live Acoustic Signature / Stealth Noise Risk Meter!
+    let recentMaxRadius = 0;
+    for (let i = sim.recentNoises.length - 1; i >= 0; i--) {
+      const n = sim.recentNoises[i];
+      if (sim.time - n.time <= 1.25) {
+        if (n.radius > recentMaxRadius) recentMaxRadius = n.radius;
+      } else {
+        break;
+      }
+    }
+    let noiseLevel = 0;
+    let noiseText = sim.player.crouching ? 'SILENT (CROUCH)' : 'QUIET';
+    let noiseCls = '';
+    if (recentMaxRadius >= 12.5 || (sim.player.sprinting && sim.player.speed > 1.2)) {
+      noiseLevel = 5;
+      noiseText = 'LOUD! (SHE HEARS)';
+      noiseCls = 'loud';
+    } else if (recentMaxRadius >= 5.0 || (!sim.player.crouching && sim.player.speed > 0.6)) {
+      noiseLevel = 3;
+      noiseText = 'FOOTSTEPS';
+      noiseCls = 'audible';
+    } else if (sim.player.crouching) {
+      noiseLevel = 1;
+    }
+    this.noiseStateEl.textContent = noiseText;
+    this.noiseStateEl.className = `wv-noise-state ${noiseCls}`.trim();
+    for (let i = 0; i < this.noisePips.length; i++) {
+      const pip = this.noisePips[i];
+      const active = i < noiseLevel;
+      pip.style.height = active ? `${4 + i * 1.8}px` : '3px';
+      pip.className = `wv-noise-pip${active ? (noiseCls === 'loud' ? ' on-loud' : noiseCls === 'audible' ? ' on-audible' : ' on-silent') : ''}`;
+    }
 
     // 4. Equipped Weapon Card
     const w = sim.player.equippedWeapon;
@@ -625,6 +701,13 @@ export class ContractorHud {
     }
 
     this.endOverlay.querySelector('#wv-retry-btn')!.addEventListener('click', () => this.cb.onRestart());
-    this.endOverlay.querySelector('#wv-end-title-btn')!.addEventListener('click', () => this.cb.onReturnTitle());
+    this.endOverlay.querySelector('#wv-end-title-btn')!.addEventListener('click', () => {
+      if (sim.mode === 'won') {
+        const nextKind: MonsterKind = sim.monsterKind === 'librarian' ? 'gary' : 'librarian';
+        this.cb.onPlayOtherChapter(nextKind);
+      } else {
+        this.cb.onReturnTitle();
+      }
+    });
   }
 }

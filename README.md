@@ -4,7 +4,7 @@
 
 [![Listed on Open Web Arcade](https://openwebarcade.com/badge.svg)](https://openwebarcade.com/games/warranty-void)
 
-**A fully voiced Cycles-baked first-person comedy-horror stealth story (`v2.0.0 Director's Cut`) with in-engine 3D cutscenes, ElevenLabs voice acting, discoverable Archivist Evidence Tapes, and defective contractor gear you must master to survive.**
+**A fully voiced Cycles-baked first-person comedy-horror stealth story (`v2.1.0 Director's Cut`) with in-engine 3D cutscenes, reactive ElevenLabs voice acting, discoverable Archivist Evidence Tapes, and defective contractor gear you must master to survive.**
 
 ![Warranty Void — Confetti Shotgun vs. The Librarian](docs/cover.jpg)
 
@@ -27,11 +27,11 @@ None of your weapons can kill the monster — **every defect is a tactical tool*
 - **Contractor Flashlight (`F`)** — Real-time shadows & volumetric beam, except the battery sputters and dies every ~28 seconds. Press `F` to **SMACK** it back to life (very loud!).
 - **Contractor Support Hotline (`E` at Reception Desk)** — Dials the manufacturer for 14 seconds of tinny lo-fi elevator hold music that hypnotizes the monster (`+300 Hold-Music Hypnosis`).
 
-## Director's Cut Storyline & Features (`v2.0.0`)
+## Director's Cut Storyline & Features (`v2.1.0`)
 
-- **Full ElevenLabs Voice Cast & Diegetic Audio Mixing:** Dispatch handler **Mara** (`Ch-04` walkie-talkie bandpass DSP + radio squelch) guides Contractor #409 across all 5 fuse relays and climax sequences, while **Archivist Arthur Vance** (vintage Bakelite dictaphone tape DSP + hall reverb) reveals the tragic origins of Eleanor and Contractor 404 across **4 discoverable Evidence Tapes**.
-- **4 In-Engine 3D Cutscenes (Skippable `[SPACE]`):** Seamless letterboxed Chapter I & Chapter II opening camera dollies (including Gary's blink-teleport reveal), the Fuse 5 **Shutter Breach** climax, and the **Escape Epilogue** stepping outside into the midnight rain as the steel shutter slams shut behind you.
-- **Interactive Story Codex & Fine Print Lesson:** Review and replay collected Archivist Evidence Tapes anytime from the `[P]` Pause Codex, and unlock the full *"Read What You Sign / Master the Broken Kit"* epilogue dossier on escape.
+- **Full ElevenLabs Voice Cast & Reactive Handler Banter:** Dispatch handler **Mara** (`Ch-04` walkie-talkie bandpass DSP + radio squelch) guides Contractor #409 across all 5 fuse relays, climax sequences, and live reactive callouts the first time you fire the Confetti Shotgun, throw the Rubber Chicken, dial Hold Music, or smack your flashlight — while **Archivist Arthur Vance** (vintage Bakelite dictaphone tape DSP + hall reverb) reveals the tragic origins of Eleanor and Contractor 404 across **4 discoverable Evidence Tapes**.
+- **4 In-Engine 3D Cutscenes (Skippable `[SPACE]`):** Seamless letterboxed Chapter I & Chapter II opening camera dollies (including Gary's blink-teleport reveal), the Fuse 5 **Shutter Breach** climax, and the **Escape Epilogue** watching the steel shutter slam shut beside all 5 emerald breaker LEDs.
+- **Environmental Storytelling, Stealth Polish & Fine Print Codex:** Flashlight-revealed chalk & dried-blood wall warnings left by Contractors #401–#408, dynamic predatory monster eye glints, spring-damped weapon draw animations, dying-filament flashlight brownout tint, live Acoustic Noise Signature meter (`SILENT` / `FOOTSTEPS` / `LOUD!`), Exit Shutter directional bearing compass during escape, Contract §4(B) Fine Print + Evidence Tape replay in the `[P]` Pause Codex, and one-click Next Chapter launch on Victory.
 
 ## Two Selectable Chapters
 
@@ -61,13 +61,13 @@ None of your weapons can kill the monster — **every defect is a tactical tool*
 - **Zero-Freeze Runtime Architecture:** Constant WebGL light counts (intensity-modulated permanent fuse, lightning & flashlight lights), unified lightmap shader cache key, startup GPU program pre-compilation (`renderer.compile`), and pre-allocated pools for breaker sparks, acoustic rings, and projectiles keep frame times locked at `60 FPS` (`16.8 ms` max frame time) during item pickups and blackouts.
 - Custom **AgX Punchy** filmic post-processing pipeline with heavy claustrophobic fog & vignette, blood-red proximity danger perimeter, midnight lightning flash bleed, 35mm dark grain, eyelid blink shutter, and VHS trauma glitch tearing during the close-up jumpscare sequence.
 - Deterministic 2D `NavGrid` A* pathfinding + line-of-sight string-pulling (`src/sim/nav.ts`) and 3D swept rigid-body projectile bouncing (`src/sim/physics.ts`).
-- **Hybrid ElevenLabs Voice + Horror + Slapstick Audio Engine (`src/audio/archive-audio.ts`):** **41 bespoke ElevenLabs MP3 assets** (`28` horror/ambient/cinematic SFX including midnight rain storm, walkie-talkie squelch, dictaphone tape clicks, and shutter breach klaxon + `13` full ElevenLabs voiceover lines for Mara and Archivist Vance) with real-time radio/tape DSP filtering, automatic ambient ducking, live HUD waveform analyzer, dark archive stereo reverb bus, and procedural broken-weapon foley.
+- **Hybrid ElevenLabs Voice + Horror + Slapstick Audio Engine (`src/audio/archive-audio.ts`):** **45 bespoke ElevenLabs MP3 assets** (`28` horror/ambient/cinematic SFX including midnight rain storm, walkie-talkie squelch, dictaphone tape clicks, and shutter breach klaxon + `17` full ElevenLabs voiceover lines for Mara and Archivist Vance) with real-time radio/tape DSP filtering, automatic ambient ducking, live HUD waveform analyzer, dark archive stereo reverb bus, and procedural broken-weapon foley.
 
 ## Development
 
 ```bash
 npm install
-npm test          # Runs 12 headless simulation, story & cutscene unit tests
+npm test          # Runs 13 headless simulation, story & cutscene unit tests
 npm run typecheck # Strict TypeScript verification
 npm run dev       # Starts Vite dev server on http://localhost:5202
 npm run build     # Builds production bundle into dist/

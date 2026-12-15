@@ -231,6 +231,8 @@ export class MonsterVisualRig {
   private lastGaryPose: GaryPose | null = null;
   private activeKind: MonsterKind | null = null;
   private libJawRestY = 0;
+  private libEyeMat: THREE.MeshStandardMaterial | null = null;
+  private garyEyeMat: THREE.MeshStandardMaterial | null = null;
   private readonly lowPowerSoftwareGl: boolean;
 
   constructor(lowPowerSoftwareGl = false) {
@@ -264,6 +266,10 @@ export class MonsterVisualRig {
               m.color.setHex(0x020102);
               m.roughness = 0.99;
               m.emissive.setHex(0x000000);
+            } else if (m.name.includes('Lib_EyeGlint')) {
+              this.libEyeMat = m;
+              m.emissive.setHex(0xc8d2b4);
+              m.emissiveIntensity = 1.1;
             }
           }
         }
@@ -300,6 +306,10 @@ export class MonsterVisualRig {
             } else if (m.name.includes('Gary_HiVis')) {
               m.roughness = 0.88;
               m.emissiveIntensity = 0.0;
+            } else if (m.name.includes('Gary_EyeGlint')) {
+              this.garyEyeMat = m;
+              m.emissive.setHex(0xb8c8be);
+              m.emissiveIntensity = 1.05;
             }
           }
         }
@@ -384,8 +394,24 @@ export class MonsterVisualRig {
     }
 
     if (state.kind === 'librarian') {
+      if (this.libEyeMat) {
+        const enraged =
+          jumpscareProgress > 0 ||
+          state.librarianState === 'SHUSH' ||
+          state.librarianState === 'CHASE' ||
+          state.librarianState === 'INVESTIGATE_SPRINT';
+        const eyePulse = 0.85 + 0.15 * Math.sin(time * (enraged ? 24.0 : 4.2));
+        this.libEyeMat.emissive.setHex(enraged ? 0xff4632 : 0xc4d0b0);
+        this.libEyeMat.emissiveIntensity = (jumpscareProgress > 0 ? 4.8 : enraged ? 3.2 : 1.15) * eyePulse;
+      }
       this.animateLibrarian(state, time, dt, jumpscareProgress);
     } else {
+      if (this.garyEyeMat) {
+        const fierce = jumpscareProgress > 0 || state.garyState === 'STALK';
+        const eyePulse = 0.85 + 0.15 * Math.sin(time * (fierce ? 22.0 : 3.5));
+        this.garyEyeMat.emissive.setHex(jumpscareProgress > 0 ? 0xff4030 : state.observedByPlayer ? 0xdde8e0 : 0x8ea89c);
+        this.garyEyeMat.emissiveIntensity = (jumpscareProgress > 0 ? 4.8 : state.observedByPlayer ? 2.4 : 1.1) * eyePulse;
+      }
       this.animateGary(state, time, dt, jumpscareProgress);
     }
   }

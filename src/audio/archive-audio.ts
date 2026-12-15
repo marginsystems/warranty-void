@@ -491,6 +491,10 @@ export class ArchiveAudioEngine {
       'mara_shutter_open',
       'mara_escape_epilogue',
       'mara_death_signoff',
+      'mara_first_confetti',
+      'mara_first_chicken',
+      'mara_first_phone',
+      'mara_flashlight_smack',
     ];
     let cursor = 0;
     const runWorker = async () => {
@@ -891,6 +895,46 @@ export class ArchiveAudioEngine {
   }
 
   // ==================== PLAYER & BROKEN CONTRACTOR GEAR FOLEY ====================
+
+  playWeaponSwitch(weapon: 'flag_pistol' | 'confetti_shotgun' | 'rubber_chicken' | 'dud_grenade'): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    if (weapon === 'rubber_chicken') {
+      // Subtle soft rubbery micro-squeak when grabbing the chicken!
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(640, now + 0.055);
+      g.gain.setValueAtTime(0.08, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+    } else if (weapon === 'confetti_shotgun') {
+      // Heavy break-action shotgun breach clack
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.exponentialRampToValueAtTime(95, now + 0.065);
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+    } else if (weapon === 'dud_grenade') {
+      // Metallic pin-ring clink
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1950, now);
+      osc.frequency.exponentialRampToValueAtTime(1320, now + 0.05);
+      g.gain.setValueAtTime(0.09, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
+    } else {
+      // Crisp revolver holster click
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1150, now);
+      osc.frequency.exponentialRampToValueAtTime(340, now + 0.035);
+      g.gain.setValueAtTime(0.075, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+    }
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.085);
+  }
 
   playFootstep(sprinting: boolean): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;

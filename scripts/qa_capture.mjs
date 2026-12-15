@@ -131,6 +131,16 @@ await page.waitForTimeout(450);
 await page.screenshot({ path: path.join(OUT, '09_cutscene_epilogue.png') });
 console.log('[QA] Saved 09_cutscene_epilogue.png');
 
+await page.evaluate(() => window.__WARRANTY_VOID__.stageShot('wall_warning'));
+await page.waitForTimeout(450);
+await page.screenshot({ path: path.join(OUT, '10_wall_warning.png') });
+console.log('[QA] Saved 10_wall_warning.png');
+
+await page.evaluate(() => window.__WARRANTY_VOID__.stageShot('pause_codex'));
+await page.waitForTimeout(400);
+await page.screenshot({ path: path.join(OUT, '11_pause_codex.png') });
+console.log('[QA] Saved 11_pause_codex.png');
+
 // 6. ZERO-FREEZE ITEM PICKUP STRESS BENCHMARK (Measures max frame time across all 5 fuse pickups, card pickup, breaker install & flashlight toggle!)
 const freezeStats = await page.evaluate(() => new Promise((resolve) => {
   const api = window.__WARRANTY_VOID__;
@@ -188,11 +198,11 @@ await page.screenshot({ path: path.join(OUT, 'cover_raw.png') });
 console.log('[QA] Saved cover_raw.png');
 
 // Wait briefly for all background voiceover + SFX preloads to finish
-for (let i = 0; i < 20 && audio200.size < 41; i++) {
+for (let i = 0; i < 25 && audio200.size < 45; i++) {
   await page.waitForTimeout(150);
 }
 await browser.close();
-console.log(`[QA] ElevenLabs Audio MP3s loaded HTTP 200: ${audio200.size}/41 (28 SFX + 13 Voiceovers)`);
+console.log(`[QA] ElevenLabs Audio MP3s loaded HTTP 200: ${audio200.size}/45 (28 SFX + 17 Voiceovers)`);
 
 if (errors.length > 0) {
   console.error('[QA] Console/Page errors:', errors);

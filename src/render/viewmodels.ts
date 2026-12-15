@@ -51,6 +51,11 @@ export class FirstPersonViewmodels {
   private chickenVelZ = 0;
   private lastYaw = 0;
   private lastPitch = 0;
+  private lastEquipped: WeaponId = 'flag_pistol';
+  private equipAnim = 0;
+  private crouchBlend = 0;
+  private readonly colorHealthy = new THREE.Color(0xffe7be);
+  private readonly colorBrownout = new THREE.Color(0xff9c4a);
 
   constructor(camera: THREE.PerspectiveCamera, scene: THREE.Scene) {
     camera.add(this.root);
@@ -767,15 +772,22 @@ export class FirstPersonViewmodels {
     const bobX = Math.cos(player.bobPhase * 0.5) * 0.015 * moveFactor;
     const bobY = Math.abs(Math.sin(player.bobPhase)) * 0.018 * moveFactor;
 
+    // Smooth stealth crouch tuck & authentic dying-filament brownout tint!
+    this.crouchBlend += ((player.crouching ? 1 : 0) - this.crouchBlend) * Math.min(1, dt * 9.0);
+    const batFrac = player.flashlightBattery / Math.max(1, player.flashlightMaxBattery);
+    const brownout = THREE.MathUtils.clamp((0.24 - batFrac) / 0.24, 0, 1);
+    this.spotLight.color.copy(this.colorHealthy).lerp(this.colorBrownout, brownout * 0.72);
+    this.beamMat.uniforms.uColor.value.copy(this.spotLight.color);
+
     // -------------------------------------------------------------
     // UPDATE FLASHLIGHT RIG, TERROR BEAM TREMOR & SMACK ANIMATION
     // -------------------------------------------------------------
     const smack = player.smackAnim;
     const smackPunch = Math.sin(smack * Math.PI);
     this.leftHand.position.set(
-      -0.27 + bobX - this.swayX * 0.6 + smackPunch * 0.11 + tremX,
-      -0.23 - bobY - this.swayY * 0.6 + smackPunch * 0.07 + tremY,
-      -0.45 + smackPunch * 0.06,
+      -0.27 + this.crouchBlend * 0.035 + bobX - this.swayX * 0.6 + smackPunch * 0.11 + tremX,
+      -0.23 - this.crouchBlend * 0.025 - bobY - this.swayY * 0.6 + smackPunch * 0.07 + tremY,
+      -0.45 + this.crouchBlend * 0.03 + smackPunch * 0.06,
     );
     this.leftHand.rotation.set(
       smackPunch * 0.35 + tremY * 2.2,
@@ -806,16 +818,24 @@ export class FirstPersonViewmodels {
       }
     }
 
+    // Smooth weapon draw/holster spring animation when switching broken tools!
+    if (player.equippedWeapon !== this.lastEquipped) {
+      this.lastEquipped = player.equippedWeapon;
+      this.equipAnim = 1.0;
+    }
+    this.equipAnim = Math.max(0, this.equipAnim - dt * 4.8);
+    const drawDip = this.equipAnim * this.equipAnim;
+
     const recoil = Math.sin(player.weaponAnim * Math.PI);
     this.rightHand.position.set(
-      0.28 - bobX + this.swayX * 0.85,
-      -0.22 - bobY + this.swayY * 0.85 + recoil * 0.04,
-      -0.46 + recoil * 0.11,
+      0.28 - this.crouchBlend * 0.03 - bobX + this.swayX * 0.85,
+      -0.22 - this.crouchBlend * 0.02 - bobY + this.swayY * 0.85 + recoil * 0.04 - drawDip * 0.22,
+      -0.46 + this.crouchBlend * 0.025 + recoil * 0.11 + drawDip * 0.08,
     );
     this.rightHand.rotation.set(
-      recoil * 0.34,
-      0.06 - this.swayX * 0.7,
-      -recoil * 0.12,
+      recoil * 0.34 - drawDip * 0.58,
+      0.06 - this.swayX * 0.7 + drawDip * 0.18,
+      -recoil * 0.12 - drawDip * 0.14,
     );
 
     // Flag Pistol smooth spring-out + cloth vertex-wave ripple!

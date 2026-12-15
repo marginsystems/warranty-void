@@ -62,6 +62,7 @@ async function boot(): Promise<void> {
       sim.reset(sim.monsterKind, 'title');
       document.exitPointerLock?.();
     },
+    onPlayOtherChapter: (nextKind: MonsterKind) => startShift(nextKind, true),
     onSkipCutscene: () => skipActiveCutscene(),
     onReplayTape: (voiceId: VoiceLineId) => {
       audio.ensureStarted();
@@ -119,7 +120,10 @@ async function boot(): Promise<void> {
   let titlePanAngle = 0;
   let strafeTilt = 0;
   let pickupDip = 0;
+  let smackKick = 0;
+  let crouchSmooth = 0;
   const spokenFuseMilestones = new Set<number>();
+  const spokenReactiveLines = new Set<VoiceLineId>();
   const JUMPSCARE_DUR = 0.95;
   const tmpFacePos = new THREE.Vector3();
   const tmpCamPos = new THREE.Vector3();
@@ -161,6 +165,7 @@ async function boot(): Promise<void> {
     resetScoreReporter();
     sim.reset(kind, 'playing');
     spokenFuseMilestones.clear();
+    spokenReactiveLines.clear();
     hud.clearTransient();
     yaw = sim.player.yaw;
     pitch = 0;
@@ -168,6 +173,8 @@ async function boot(): Promise<void> {
     blinkShutter = 0;
     strafeTilt = 0;
     pickupDip = 0;
+    smackKick = 0;
+    crouchSmooth = 0;
     jumpscareTimer = 0;
     deathSignoffPending = false;
     lastBatterySputterSound = -10;
@@ -222,13 +229,26 @@ async function boot(): Promise<void> {
     pitch = Math.max(-1.34, Math.min(1.34, pitch - e.movementY * sens));
   });
 
+  const selectWeaponWithAudio = (w: WeaponId) => {
+    if (sim.player.equippedWeapon !== w) {
+      sim.selectWeapon(w);
+      audio.playWeaponSwitch(w);
+    }
+  };
+
+  const triggerReactiveMara = (id: VoiceLineId) => {
+    if (spokenReactiveLines.has(id) || audio.isVoiceActive() || cutscene.isActive()) return;
+    spokenReactiveLines.add(id);
+    audio.playVoiceLine(id, { interrupt: false });
+  };
+
   window.addEventListener(
     'wheel',
     (e) => {
-      if (sim.mode !== 'playing') return;
+      if (sim.mode !== 'playing' || cutscene.isActive()) return;
       const idx = WEAPON_ORDER.indexOf(sim.player.equippedWeapon);
       const next = (idx + (e.deltaY > 0 ? 1 : -1) + WEAPON_ORDER.length) % WEAPON_ORDER.length;
-      sim.selectWeapon(WEAPON_ORDER[next]);
+      selectWeaponWithAudio(WEAPON_ORDER[next]);
     },
     { passive: true },
   );
@@ -290,7 +310,9 @@ async function boot(): Promise<void> {
         }
         case 'flashlight_smack':
           audio.playFlashlightSmack();
+          smackKick = 1.0;
           worldObjects.spawnSoundRing(ev.x ?? p.x, ev.z ?? p.z, 0xffcc40, 2.8);
+          triggerReactiveMara('mara_flashlight_smack');
           break;
         case 'flashlight_die':
           audio.playFlashlightDie();
@@ -345,6 +367,7 @@ async function boot(): Promise<void> {
           audio.startHoldMusic(() => relOf(LAYOUT.deskPhone.x, LAYOUT.deskPhone.z));
           worldObjects.spawnSoundRing(LAYOUT.deskPhone.x, LAYOUT.deskPhone.z, 0x4dff94, 4.0);
           hud.showCaption('♪ "Your claim is important to us. Please hold..."', 3.4);
+          triggerReactiveMara('mara_first_phone');
           break;
         case 'phone_end':
           audio.stopHoldMusic();
@@ -467,6 +490,9 @@ async function boot(): Promise<void> {
       origin.y -= 0.14;
       worldObjects.spawnConfettiBurst(origin, fwd, 165);
       worldObjects.spawnSoundRing(sim.player.x + fwd.x * 2.2, sim.player.z + fwd.z * 2.2, 0xff52b8, 3.4);
+      triggerReactiveMara('mara_first_confetti');
+    } else if (res.kind === 'rubber_chicken') {
+      triggerReactiveMara('mara_first_chicken');
     }
   };
 
@@ -507,10 +533,10 @@ async function boot(): Promise<void> {
 
     if (sim.mode !== 'playing' || cutscene.isActive()) return;
 
-    if (e.code === 'Digit1') sim.selectWeapon('flag_pistol');
-    if (e.code === 'Digit2') sim.selectWeapon('confetti_shotgun');
-    if (e.code === 'Digit3') sim.selectWeapon('rubber_chicken');
-    if (e.code === 'Digit4') sim.selectWeapon('dud_grenade');
+    if (e.code === 'Digit1') selectWeaponWithAudio('flag_pistol');
+    if (e.code === 'Digit2') selectWeaponWithAudio('confetti_shotgun');
+    if (e.code === 'Digit3') selectWeaponWithAudio('rubber_chicken');
+    if (e.code === 'Digit4') selectWeaponWithAudio('dud_grenade');
 
     if (e.code === 'KeyF') {
       const evs: SimEvent[] = [];
@@ -611,7 +637,9 @@ async function boot(): Promise<void> {
         | 'cover'
         | 'intro'
         | 'comms_tape'
-        | 'epilogue',
+        | 'epilogue'
+        | 'wall_warning'
+        | 'pause_codex',
     ) => {
       hud.root.style.display = '';
       cutscene.cancel();
@@ -778,6 +806,26 @@ async function boot(): Promise<void> {
         cutscene.start('escape_epilogue', sim);
         audio.playVoiceLine('mara_escape_epilogue', { interrupt: true });
         cutscene.update(6.0, camera, sim);
+      } else if (preset === 'wall_warning') {
+        startShift('librarian', false);
+        // Aim flashlight straight at the Foyer archway wall scrawled with "READ SECTION 4(B)"!
+        sim.player.x = -3.35;
+        sim.player.z = 5.75;
+        yaw = 0.04;
+        pitch = -0.10;
+        sim.player.yaw = yaw;
+        sim.player.pitch = pitch;
+        sim.player.crouching = true;
+        sim.player.equippedWeapon = 'confetti_shotgun';
+        sim.monster.x = 7.5;
+        sim.monster.z = -5.5;
+        audio.playVoiceLine('mara_first_confetti', { interrupt: true });
+      } else if (preset === 'pause_codex') {
+        startShift('librarian', false);
+        sim.warrantyCards[0].collected = true;
+        sim.warrantyCards[1].collected = true;
+        sim.stats.cardsCollected = 2;
+        sim.mode = 'paused';
       }
     },
   };
@@ -877,17 +925,23 @@ async function boot(): Promise<void> {
         audio.playLightFlickerBuzz(0, 1.0);
       }
 
-      // Adrenaline tunnel-vision FOV tightening, strafe roll tilt, & tactile pickup dip
-      const targetFov = 68 - rawDanger * 6.5;
-      if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5.0);
+      // Adrenaline tunnel-vision FOV tightening, sprint FOV push, proximity heartbeat thump, strafe roll, & tactile kicks
+      const sprintBoost = sim.player.sprinting && sim.player.speed > 2.2 ? 4.2 : 0;
+      const hbThump = rawDanger > 0.25 ? Math.pow(Math.max(0, Math.sin(elapsedClock * (4.2 + rawDanger * 6.5))), 8) * rawDanger * 1.45 : 0;
+      const targetFov = 68 + sprintBoost - rawDanger * 6.5 - hbThump;
+      if (Math.abs(camera.fov - targetFov) > 0.04) {
+        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6.5);
         camera.updateProjectionMatrix();
       }
 
       const targetStrafeTilt = -rgt * (sim.player.crouching ? 0.011 : 0.022);
       strafeTilt += (targetStrafeTilt - strafeTilt) * Math.min(1, dt * 10.0);
+      crouchSmooth += ((sim.player.crouching ? 1 : 0) - crouchSmooth) * Math.min(1, dt * 8.0);
       pickupDip = Math.max(0, pickupDip - dt * 4.5);
+      smackKick = Math.max(0, smackKick - dt * 6.2);
       const dipY = -Math.sin(pickupDip * Math.PI) * 0.055;
+      const smackRoll = Math.sin(smackKick * Math.PI) * 0.055;
+      const smackPitch = Math.sin(smackKick * Math.PI) * 0.028;
 
       const bobAmt = Math.min(1, sim.player.speed / 4.0) * (sim.player.sprinting ? 0.055 : 0.032);
       const breathRate = 2.0 + rawDanger * 4.5;
@@ -896,9 +950,10 @@ async function boot(): Promise<void> {
       const bobRoll =
         Math.cos(sim.player.bobPhase * 0.5) * bobAmt * 0.45 +
         strafeTilt +
+        smackRoll +
         Math.sin(elapsedClock * 18.0) * rawDanger * rawDanger * 0.012;
       camera.position.set(sim.player.x, sim.player.y + bobY, sim.player.z);
-      camera.rotation.set(sim.player.pitch, sim.player.yaw, bobRoll, 'YXZ');
+      camera.rotation.set(sim.player.pitch + smackPitch, sim.player.yaw, bobRoll, 'YXZ');
 
       monsterRig.update(sim.monster, elapsedClock, dt, 0);
     } else if (sim.mode === 'title') {
@@ -975,6 +1030,7 @@ async function boot(): Promise<void> {
       blink: blinkShutter,
       flash: flashWhiteout,
       lightning: effLightning,
+      crouch: sim.mode === 'playing' && !inCutscene ? crouchSmooth : 0,
       exposure:
         jumpscareTimer > 0
           ? 1.42

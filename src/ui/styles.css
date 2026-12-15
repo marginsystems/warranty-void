@@ -882,3 +882,69 @@ canvas.wv-canvas {
   line-height: 1.5;
   color: #d8c8a2;
 }
+
+/* Acoustic Risk Signature Bar inside Bottom-Left Gauges */
+.wv-noise-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(218, 192, 140, 0.22);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.wv-noise-label {
+  color: #b7aa8f;
+}
+
+.wv-noise-state {
+  color: #79d4b5;
+}
+
+.wv-noise-state.audible {
+  color: #f0b848;
+}
+
+.wv-noise-state.loud {
+  color: #ff5648;
+  animation: wv-blink 0.42s infinite alternate;
+}
+
+.wv-noise-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 11px;
+}
+
+.wv-noise-pip {
+  width: 4px;
+  height: 3px;
+  background: rgba(255, 240, 200, 0.16);
+  transition: height 0.08s linear, background 0.12s linear;
+}
+
+.wv-noise-pip.on-silent {
+  background: #62cfa8;
+}
+
+.wv-noise-pip.on-audible {
+  background: #f0b23a;
+}
+
+.wv-noise-pip.on-loud {
+  background: #ff4a3c;
+}
+
+.wv-contract-clause {
+  background: rgba(158, 27, 27, 0.09);
+  border-left: 3px solid #9e1b1b;
+  padding: 7px 10px;
+  margin: 8px 0 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #362519;
+}

@@ -1,7 +1,7 @@
 {
   "name": "warranty-void",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "license": "MIT",
   "type": "module",
   "description": "Director's Cut first-person comedy-horror stealth story with ElevenLabs voice acting, 3D cutscenes, and Cycles-baked gothic visuals.",

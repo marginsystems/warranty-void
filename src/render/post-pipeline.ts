@@ -30,6 +30,7 @@ class HorrorFilmPass extends Pass {
         uBlink: { value: 0 }, // 0..1 eyelid shutter close
         uFlash: { value: 0 }, // 0..1 dud grenade concussive whiteout
         uLightning: { value: 0 }, // 0..1 cold-blue midnight lightning flash bleed
+        uCrouch: { value: 0 }, // 0..1 subtle stealth crouch vignette tighten
         uGrain: { value: 0.036 },
       },
       vertexShader: /* glsl */ `
@@ -48,6 +49,7 @@ class HorrorFilmPass extends Pass {
         uniform float uBlink;
         uniform float uFlash;
         uniform float uLightning;
+        uniform float uCrouch;
         uniform float uGrain;
         varying vec2 vUv;
 
@@ -128,9 +130,9 @@ class HorrorFilmPass extends Pass {
           // Concussive Dud Grenade flashbang whiteout
           col = mix(col, vec3(1.0, 0.96, 0.86), clamp(uFlash, 0.0, 1.0));
 
-          // Heavy claustrophobic tunnel-vision vignette tightening as terror builds!
-          float vigStrength = 1.38 + uDanger * 0.85 + uScare * 0.9;
-          float baseVig = clamp(1.0 - r2 * vigStrength, 0.12, 1.0);
+          // Heavy claustrophobic tunnel-vision vignette tightening as terror builds or when crouched!
+          float vigStrength = 1.38 + uDanger * 0.85 + uScare * 0.9 + uCrouch * 0.38;
+          float baseVig = clamp(1.0 - r2 * vigStrength, 0.11, 1.0);
           col *= baseVig;
 
           // Pulsing dark-blood adrenaline perimeter tint
@@ -183,6 +185,7 @@ export interface HorrorPostPipeline {
     blink: number;
     flash: number;
     lightning?: number;
+    crouch?: number;
     exposure?: number;
   }) => void;
   setSize: (width: number, height: number, pixelRatio: number) => void;
@@ -221,13 +224,14 @@ export function createHorrorPostPipeline(
   composer.addPass(filmPass);
 
   return {
-    render({ time, danger, scare = 0, blink, flash, lightning = 0, exposure = 1.08 }) {
+    render({ time, danger, scare = 0, blink, flash, lightning = 0, crouch = 0, exposure = 1.08 }) {
       filmPass.material.uniforms.uTime.value = time;
       filmPass.material.uniforms.uDanger.value = danger;
       filmPass.material.uniforms.uScare.value = scare;
       filmPass.material.uniforms.uBlink.value = blink;
       filmPass.material.uniforms.uFlash.value = flash;
       filmPass.material.uniforms.uLightning.value = lightning;
+      filmPass.material.uniforms.uCrouch.value = crouch;
       filmPass.material.uniforms.uExposure.value = exposure;
       composer.render();
     },
