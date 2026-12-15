@@ -85,6 +85,10 @@ export interface MonsterSimState {
   twitchImpulse: number; // 0..1 violent head-snap impulse decaying
   twitchSign: number; // -1 or +1
   spotCooldown: number;
+  vanishTimer: number; // >0 means Gary temporarily vanished unseen into the dark
+  relocateCooldown: number; // cooldown between blind-spot vanishes / relocations
+  wasRelocated: boolean; // true after an unseen blind-spot relocate until player spots him
+  flankSign: number; // -1 or +1 lateral curve bias when stalking on foot
 }
 
 export interface ProjectileBody {
@@ -179,6 +183,9 @@ export interface SimEvent {
     | 'noise'
     | 'shush'
     | 'gary_freeze'
+    | 'gary_vanish'
+    | 'gary_ambush_reveal'
+    | 'gary_shift'
     | 'gary_excuse'
     | 'monster_step'
     | 'monster_neck_crack'

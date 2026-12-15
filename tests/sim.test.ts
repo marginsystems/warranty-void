@@ -128,6 +128,8 @@ test('Gary freezes in a pose while observed, drains composure into blink, and st
   sim.player.yaw = 0; // looking North (-Z) directly at Gary
   sim.monster.x = 0.0;
   sim.monster.z = -2.0;
+  // Keep relocateCooldown high in this pure on-foot stalking check (vanish/relocate is tested separately!)
+  sim.monster.relocateCooldown = 30.0;
 
   // Looking right at Gary -> must freeze immediately and NOT move!
   const startZ = sim.monster.z;
@@ -149,19 +151,20 @@ test('Gary freezes in a pose while observed, drains composure into blink, and st
   }
   assert.ok(blinked, 'Staring at Gary long enough must trigger an involuntary blink');
 
-  // Step during the 0.45s blink -> Gary advances toward player!
+  // Step during the blink -> Gary advances toward player!
   for (let i = 0; i < 5; i++) {
     sim.step(0.05, idleInput(0));
   }
   assert.ok(sim.monster.z > startZ + 0.3, 'Gary must advance during involuntary blink');
 
-  // Turn completely away (yaw = PI, looking South) -> Gary stalks rapidly!
-  const beforeAwayZ = sim.monster.z;
-  for (let i = 0; i < 6; i++) {
+  // Turn completely away (yaw = PI, looking South) -> Gary stalks on foot!
+  const beforeAwayDist = Math.hypot(sim.monster.x - sim.player.x, sim.monster.z - sim.player.z);
+  for (let i = 0; i < 8; i++) {
     sim.step(0.05, idleInput(Math.PI));
   }
   assert.equal(sim.monster.garyState, 'STALK');
-  assert.ok(sim.monster.z > beforeAwayZ + 0.4, 'Gary must stalk when player turns away');
+  const afterAwayDist = Math.hypot(sim.monster.x - sim.player.x, sim.monster.z - sim.player.z);
+  assert.ok(afterAwayDist < beforeAwayDist - 0.3, 'Gary must close distance when player turns away');
 });
 
 test('Complete 5-fuse pickup -> breaker install -> exit shutter open -> escape win condition & scoring', () => {
@@ -417,4 +420,78 @@ test('All 17 ElevenLabs voice lines (including 4 reactive Mara callouts) have va
   for (const rid of reactiveIds) {
     assert.equal(VOICE_LINES[rid].channel, 'radio');
   }
+});
+
+test('Gary vanishes on look-away and relocates to a valid unseen blind spot outside player FOV, firing ambush reveal when spotted again', () => {
+  let vanishedCount = 0;
+  let ambushRevealCount = 0;
+
+  for (let seed = 1; seed <= 12; seed++) {
+    const sim = new WarrantyVoidSim(LAYOUT, 'gary');
+    sim.setSeed(seed * 97);
+    sim.reset('gary', 'playing');
+    sim.player.x = 0.0;
+    sim.player.z = 2.0;
+    sim.player.yaw = 0; // Looking North (-Z)
+    sim.monster.x = 0.0;
+    sim.monster.z = -2.2;
+    sim.monster.relocateCooldown = 0;
+
+    // Frame 1: Observe Gary directly down the hall
+    sim.step(0.05, idleInput(0));
+    assert.equal(sim.monster.observedByPlayer, true);
+
+    // Frame 2: Player looks away sharply East (yaw = -PI/2) -> Gary can vanish & relocate!
+    const lookAwayYaw = -Math.PI * 0.5;
+    const evs = sim.step(0.05, idleInput(lookAwayYaw));
+    if (evs.some((e) => e.type === 'gary_vanish')) {
+      vanishedCount++;
+      // If shadow-vanish timer engaged, step until he materializes cleanly!
+      let guard = 0;
+      while (sim.monster.vanishTimer > 0 && guard++ < 80) {
+        sim.step(0.05, idleInput(lookAwayYaw));
+      }
+      assert.equal(sim.monster.vanishTimer, 0);
+      assert.equal(sim.monster.wasRelocated, true);
+
+      // Verify relocated position is walkable, fair distance (>= 3.4m), and genuinely moved away from original spot!
+      const cell = sim.nav.worldToCell(sim.monster.x, sim.monster.z);
+      assert.equal(sim.nav.isWalkable(cell.c, cell.r), true, 'Relocated Gary must land on walkable NavGrid cell');
+      const distPlayer = Math.hypot(sim.monster.x - sim.player.x, sim.monster.z - sim.player.z);
+      assert.ok(distPlayer >= 3.4 && distPlayer <= 14.0, `Expected fair ambush distance, got ${distPlayer.toFixed(2)}m`);
+      const movedFromOld = Math.hypot(sim.monster.x - 0.0, sim.monster.z - -2.2);
+      assert.ok(movedFromOld >= 2.2, `Gary must relocate away from previous hall spot, moved ${movedFromOld.toFixed(2)}m`);
+
+      // Now turn player straight toward Gary's new position -> if clear LOS, must emit gary_ambush_reveal!
+      const yawToGary = Math.atan2(-(sim.monster.x - sim.player.x), -(sim.monster.z - sim.player.z));
+      const spotEvs = sim.step(0.05, idleInput(yawToGary));
+      if (spotEvs.some((e) => e.type === 'gary_ambush_reveal')) {
+        ambushRevealCount++;
+      }
+    }
+  }
+
+  assert.ok(vanishedCount >= 4, `Expected Gary to vanish frequently on look-away across seeds, got ${vanishedCount}/12`);
+  assert.ok(ambushRevealCount >= 1, `Expected spinning around to spot relocated Gary to trigger ambush reveal`);
+});
+
+test('Gary stalking uses restrained spaced gary_shift cues instead of spamming loud monster_step audio', () => {
+  const sim = new WarrantyVoidSim(LAYOUT, 'gary');
+  sim.reset('gary', 'playing');
+  sim.player.x = -6.0;
+  sim.player.z = 5.5;
+  sim.player.yaw = Math.PI; // looking away South
+  sim.monster.x = 6.0;
+  sim.monster.z = -5.5;
+  sim.monster.relocateCooldown = 30.0;
+
+  let loudStepEvents = 0;
+  let shiftEvents = 0;
+  for (let i = 0; i < 60; i++) {
+    const evs = sim.step(0.05, idleInput(Math.PI));
+    loudStepEvents += evs.filter((e) => e.type === 'monster_step').length;
+    shiftEvents += evs.filter((e) => e.type === 'gary_shift').length;
+  }
+  assert.equal(loudStepEvents, 0, 'Gary must NEVER spam loud monster_step sprint slaps');
+  assert.ok(shiftEvents >= 1 && shiftEvents <= 3, `Expected 1-3 restrained gary_shift cues over 3s, got ${shiftEvents}`);
 });

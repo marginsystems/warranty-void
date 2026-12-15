@@ -231,6 +231,8 @@ export class MonsterVisualRig {
   private lastGaryPose: GaryPose | null = null;
   private activeKind: MonsterKind | null = null;
   private libJawRestY = 0;
+  private garyTorsoRestY = 1.295;
+  private garyJawRestY = 0;
   private libEyeMat: THREE.MeshStandardMaterial | null = null;
   private garyEyeMat: THREE.MeshStandardMaterial | null = null;
   private readonly lowPowerSoftwareGl: boolean;
@@ -262,6 +264,13 @@ export class MonsterVisualRig {
               patchHorrorSculptMaterial(m, 'lib_skin', this.lowPowerSoftwareGl);
             } else if (m.name.includes('Lib_Blindfold')) {
               patchHorrorSculptMaterial(m, 'blindfold', this.lowPowerSoftwareGl);
+            } else if (m.name.includes('Lib_Teeth')) {
+              m.color.setHex(0x887d65);
+              m.roughness = 0.32;
+              m.metalness = 0.02;
+            } else if (m.name.includes('Lib_Sinew')) {
+              m.color.setHex(0x281212);
+              m.roughness = 0.45;
             } else if (m.name.includes('Lib_DarkVoid')) {
               m.color.setHex(0x020102);
               m.roughness = 0.99;
@@ -298,6 +307,13 @@ export class MonsterVisualRig {
           if (m instanceof THREE.MeshStandardMaterial) {
             if (m.name.includes('Gary_Skin')) {
               patchHorrorSculptMaterial(m, 'gary_bone', this.lowPowerSoftwareGl);
+            } else if (m.name.includes('Gary_Teeth')) {
+              m.color.setHex(0x857a62);
+              m.roughness = 0.32;
+              m.metalness = 0.02;
+            } else if (m.name.includes('Gary_Sinew')) {
+              m.color.setHex(0x281212);
+              m.roughness = 0.46;
             } else if (m.name.includes('Gary_Dark')) {
               m.color.setHex(0x020102);
               m.roughness = 0.99;
@@ -314,9 +330,15 @@ export class MonsterVisualRig {
           }
         }
       }
-      if (o.name === 'Torso') this.garyParts.torso = o;
+      if (o.name === 'Torso') {
+        this.garyParts.torso = o;
+        this.garyTorsoRestY = o.position.y;
+      }
       if (o.name === 'Head') this.garyParts.head = o;
-      if (o.name === 'Jaw') this.garyParts.jaw = o;
+      if (o.name === 'Jaw') {
+        this.garyParts.jaw = o;
+        this.garyJawRestY = o.position.y;
+      }
       if (o.name === 'ArmL') this.garyParts.armL = o;
       if (o.name === 'ArmL_Fore') this.garyParts.armLFore = o;
       if (o.name === 'ArmR') this.garyParts.armR = o;
@@ -327,16 +349,17 @@ export class MonsterVisualRig {
       if (o.name === 'LegR_Lower') this.garyParts.legRLower = o;
     });
 
-    // Attach grimy crooked "HELLO MY NAME IS: GARY" contractor badge onto Gary's chest
+    // Attach grimy crooked "HELLO MY NAME IS: GARY" contractor badge onto Gary's torn left vest flap
+    // (leaves the real bare anatomical sternum & ribcage completely unobstructed in the center!)
     if (this.garyParts.torso) {
       const tagMat = new THREE.MeshStandardMaterial({
         map: createGaryNameTagTexture(),
-        color: new THREE.Color(0xc8bfb0), // slightly grime-stained!
-        roughness: 0.72,
+        color: new THREE.Color(0xc2b7a6),
+        roughness: 0.76,
       });
-      const chestTag = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.068), tagMat);
-      chestTag.position.set(0.01, 0.34, 0.145);
-      chestTag.rotation.z = 0.15;
+      const chestTag = new THREE.Mesh(new THREE.PlaneGeometry(0.095, 0.058), tagMat);
+      chestTag.position.set(0.118, 0.56, 0.145);
+      chestTag.rotation.set(0, 0.42, 0.14);
       this.garyParts.torso.add(chestTag);
     }
 
@@ -367,6 +390,16 @@ export class MonsterVisualRig {
     this.setActiveKind(state.kind);
     this.group.position.set(state.x, 0, state.z);
 
+    // Handle Gary's psychological Shadow Vanish cleanly (hides mesh & zeroes scareLight intensity without light.visible toggles!)
+    const vanished = state.kind === 'gary' && state.vanishTimer > 0 && jumpscareProgress <= 0 && !isTitle;
+    if (this.garyRoot && state.kind === 'gary') {
+      this.garyRoot.visible = !vanished;
+    }
+    if (vanished) {
+      this.scareLight.intensity = 0;
+      return;
+    }
+
     if (state.kind === 'gary' || jumpscareProgress > 0) {
       this.group.rotation.y = state.yaw;
     } else {
@@ -380,9 +413,9 @@ export class MonsterVisualRig {
     // softly reveals silhouette on title screen, and blasts stark crimson-white strobe during jumpscare!
     if (jumpscareProgress > 0) {
       const strobe = Math.sin(time * 58.0) > -0.25 ? 1.0 : 0.35;
-      this.scareLight.color.setHex(0xffd6c8);
-      this.scareLight.intensity = 16.0 * strobe;
-      this.scareLight.position.set(0, 2.05, 1.25);
+      this.scareLight.color.setHex(0xffbaa8);
+      this.scareLight.intensity = (state.kind === 'librarian' ? 5.2 : 7.2) * strobe;
+      this.scareLight.position.set(0, 2.10, 1.15);
     } else if (isTitle) {
       this.scareLight.color.setHex(0xb8c6d8);
       this.scareLight.intensity = 0.85;
@@ -522,22 +555,22 @@ export class MonsterVisualRig {
       }
     }
 
-    // Articulated Shushing Right Arm (Shoulder + Forearm)
+    // Articulated Shushing Right Arm (Shoulder + Forearm — real hanging anatomical skeletal arm swings up to skull on SHUSH!)
     if (p.shushArm && p.shushArmFore) {
       if (shushing) {
         const lift = Math.sin(s.shushProgress * Math.PI * 0.5);
-        p.shushArm.rotation.set(-0.32 * lift + Math.sin(time * 44.0) * 0.045, 0.16 * lift, -0.20 * lift);
-        p.shushArmFore.rotation.set(-0.30 * lift, 0, 0.15 * lift);
+        p.shushArm.rotation.set(-1.35 * lift + Math.sin(time * 44.0) * 0.045, 0.34 * lift, -0.18 * lift);
+        p.shushArmFore.rotation.set(-1.38 * lift, 0, 0.24 * lift);
       } else if (sprinting) {
         // Clawing wildly forward toward the player!
-        p.shushArm.rotation.set(-1.15 + Math.sin(this.walkPhase) * 0.35, -0.15, -0.18);
-        p.shushArmFore.rotation.set(-0.45 + Math.cos(this.walkPhase) * 0.25, 0, 0.1);
+        p.shushArm.rotation.set(-1.18 + Math.sin(this.walkPhase) * 0.35, -0.15, -0.18);
+        p.shushArmFore.rotation.set(-0.48 + Math.cos(this.walkPhase) * 0.25, 0, 0.1);
       } else if (stunned) {
         p.shushArm.rotation.set(0.35, 0, -0.65);
         p.shushArmFore.rotation.set(-0.7, 0, 0);
       } else {
-        p.shushArm.rotation.set(0.22 + Math.sin(this.walkPhase) * 0.14, 0, -0.06);
-        p.shushArmFore.rotation.set(-0.22 + microSpasm * 0.4, 0, 0);
+        p.shushArm.rotation.set(-0.10 + Math.sin(this.walkPhase) * 0.14, 0, -0.06);
+        p.shushArmFore.rotation.set(-0.28 + microSpasm * 0.4, 0, 0);
       }
     }
 
@@ -563,15 +596,19 @@ export class MonsterVisualRig {
 
   private animateGary(s: MonsterSimState, time: number, dt: number, jumpscareProgress: number): void {
     const p = this.garyParts;
+    const baseY = this.garyTorsoRestY;
 
     if (jumpscareProgress > 0) {
       const vib = Math.sin(time * 80.0);
       if (p.torso) {
-        p.torso.position.y = 1.18;
+        p.torso.position.y = baseY - 0.14;
         p.torso.rotation.set(0.36 + vib * 0.06, 0, Math.cos(time * 55.0) * 0.16);
       }
       if (p.head) p.head.rotation.set(-0.30, vib * 0.15, 0.32 * Math.sign(vib || 1));
-      if (p.jaw) p.jaw.rotation.set(0.82, 0, 0);
+      if (p.jaw) {
+        p.jaw.rotation.set(0.84, 0, 0);
+        p.jaw.position.y = this.garyJawRestY - 0.022;
+      }
       if (p.armL) p.armL.rotation.set(-1.85 + vib * 0.2, 0.25, 0.35);
       if (p.armLFore) p.armLFore.rotation.set(-0.55, 0, 0);
       if (p.armR) p.armR.rotation.set(-1.85 - vib * 0.2, -0.25, -0.35);
@@ -581,7 +618,10 @@ export class MonsterVisualRig {
 
     if (s.garyState === 'STUNNED') {
       if (p.torso) p.torso.rotation.set(-0.28, Math.sin(time * 8.0) * 0.25, Math.cos(time * 6.0) * 0.22);
-      if (p.jaw) p.jaw.rotation.set(0.5, 0, 0);
+      if (p.jaw) {
+        p.jaw.rotation.set(0.5, 0, 0);
+        p.jaw.position.y = this.garyJawRestY - 0.012;
+      }
       if (p.armL) p.armL.rotation.set(-1.9, 0, 0.7);
       if (p.armR) p.armR.rotation.set(-1.9, 0, -0.7);
       return;
@@ -597,14 +637,17 @@ export class MonsterVisualRig {
 
     // STALKING unobserved: frantic hunched predatory spider-lunge strides!
     this.lastGaryPose = null;
-    this.walkPhase += dt * 16.0;
+    this.walkPhase += dt * 15.0;
     const sw = Math.sin(this.walkPhase);
     if (p.torso) {
-      p.torso.position.y = 1.24 + Math.abs(sw) * 0.07;
-      p.torso.rotation.set(0.32, sw * 0.18, sw * 0.12);
+      p.torso.position.y = baseY - 0.07 + Math.abs(sw) * 0.06;
+      p.torso.rotation.set(0.30, sw * 0.18, sw * 0.12);
     }
-    if (p.head) p.head.rotation.set(-0.24, -sw * 0.18, 0.35 * Math.sin(this.walkPhase * 0.5));
-    if (p.jaw) p.jaw.rotation.set(0.52, 0, 0);
+    if (p.head) p.head.rotation.set(-0.22, -sw * 0.18, 0.35 * Math.sin(this.walkPhase * 0.5));
+    if (p.jaw) {
+      p.jaw.rotation.set(0.50, 0, 0);
+      p.jaw.position.y = this.garyJawRestY - 0.012;
+    }
     if (p.armL) p.armL.rotation.set(-1.15 + sw * 0.75, 0, 0.24);
     if (p.armLFore) p.armLFore.rotation.set(-0.65, 0, 0);
     if (p.armR) p.armR.rotation.set(-1.15 - sw * 0.75, 0, -0.24);
@@ -617,13 +660,17 @@ export class MonsterVisualRig {
 
   private applyGaryPose(pose: GaryPose): void {
     const p = this.garyParts;
+    const baseY = this.garyTorsoRestY;
     // Reset joints cleanly first
     if (p.torso) {
-      p.torso.position.y = 1.32;
+      p.torso.position.y = baseY;
       p.torso.rotation.set(0, 0, 0);
     }
     if (p.head) p.head.rotation.set(0, 0, 0);
-    if (p.jaw) p.jaw.rotation.set(0.28, 0, 0);
+    if (p.jaw) {
+      p.jaw.rotation.set(0.28, 0, 0);
+      p.jaw.position.y = this.garyJawRestY - 0.006;
+    }
     if (p.armL) p.armL.rotation.set(0, 0, 0);
     if (p.armLFore) p.armLFore.rotation.set(0, 0, 0);
     if (p.armR) p.armR.rotation.set(0, 0, 0);
@@ -634,13 +681,15 @@ export class MonsterVisualRig {
     if (p.legRLower) p.legRLower.rotation.set(0, 0, 0);
 
     if (pose === 'JAZZ_HANDS') {
-      // Disturbing uncanny crooked-neck frozen lunge with gnarled splayed claws!
       if (p.torso) {
-        p.torso.position.y = 1.24;
+        p.torso.position.y = baseY - 0.07;
         p.torso.rotation.set(0.18, 0.14, -0.14);
       }
-      if (p.head) p.head.rotation.set(-0.22, -0.12, 0.58); // neck broken sideways!
-      if (p.jaw) p.jaw.rotation.set(0.68, 0, 0);
+      if (p.head) p.head.rotation.set(-0.22, -0.12, 0.58);
+      if (p.jaw) {
+        p.jaw.rotation.set(0.66, 0, 0);
+        p.jaw.position.y = this.garyJawRestY - 0.016;
+      }
       if (p.armL) p.armL.rotation.set(-2.25, 0.25, 0.55);
       if (p.armLFore) p.armLFore.rotation.set(-0.45, 0, 0.25);
       if (p.armR) p.armR.rotation.set(-2.15, -0.25, -0.58);
@@ -649,13 +698,15 @@ export class MonsterVisualRig {
       if (p.legLLower) p.legLLower.rotation.set(0.45, 0, 0);
       if (p.legR) p.legR.rotation.set(0.28, 0, -0.14);
     } else if (pose === 'TIPTOE_SNEAK') {
-      // Looming impossibly hunched forward, claws hovering inches from your throat!
       if (p.torso) {
-        p.torso.position.y = 1.12;
-        p.torso.rotation.set(0.48, -0.18, 0.16);
+        p.torso.position.y = baseY - 0.18;
+        p.torso.rotation.set(0.46, -0.18, 0.16);
       }
-      if (p.head) p.head.rotation.set(-0.52, 0.22, -0.45);
-      if (p.jaw) p.jaw.rotation.set(0.58, 0, 0);
+      if (p.head) p.head.rotation.set(-0.48, 0.22, -0.45);
+      if (p.jaw) {
+        p.jaw.rotation.set(0.58, 0, 0);
+        p.jaw.position.y = this.garyJawRestY - 0.014;
+      }
       if (p.armL) p.armL.rotation.set(-1.35, 0.35, 0.25);
       if (p.armLFore) p.armLFore.rotation.set(-0.95, 0, 0);
       if (p.armR) p.armR.rotation.set(-1.55, -0.18, -0.22);
@@ -665,13 +716,15 @@ export class MonsterVisualRig {
       if (p.legR) p.legR.rotation.set(0.32, 0, 0);
       if (p.legRLower) p.legRLower.rotation.set(0.38, 0, 0);
     } else if (pose === 'REACHING_SHELF') {
-      // Mid-lunge claw reaching straight out at player's eyes with gaping toothy jaw!
       if (p.torso) {
-        p.torso.position.y = 1.26;
-        p.torso.rotation.set(0.36, 0.28, -0.12);
+        p.torso.position.y = baseY - 0.05;
+        p.torso.rotation.set(0.34, 0.28, -0.12);
       }
-      if (p.head) p.head.rotation.set(-0.35, -0.28, 0.42);
-      if (p.jaw) p.jaw.rotation.set(0.74, 0, 0);
+      if (p.head) p.head.rotation.set(-0.32, -0.28, 0.42);
+      if (p.jaw) {
+        p.jaw.rotation.set(0.72, 0, 0);
+        p.jaw.position.y = this.garyJawRestY - 0.018;
+      }
       if (p.armR) p.armR.rotation.set(-1.72, 0.12, -0.08);
       if (p.armRFore) p.armRFore.rotation.set(-0.18, 0, 0);
       if (p.armL) p.armL.rotation.set(0.45, 0, 0.35);
@@ -680,13 +733,15 @@ export class MonsterVisualRig {
       if (p.legLLower) p.legLLower.rotation.set(0.55, 0, 0);
       if (p.legR) p.legR.rotation.set(0.44, 0, 0);
     } else if (pose === 'POLITE_WAVE') {
-      // Uncanny stiff dead-eyed stare, head cranked 65° sideways, single crooked claw raised
       if (p.torso) {
-        p.torso.position.y = 1.32;
+        p.torso.position.y = baseY;
         p.torso.rotation.set(0.08, -0.16, -0.18);
       }
-      if (p.head) p.head.rotation.set(-0.12, 0.16, 0.72);
-      if (p.jaw) p.jaw.rotation.set(0.46, 0, 0);
+      if (p.head) p.head.rotation.set(-0.12, 0.16, 0.68);
+      if (p.jaw) {
+        p.jaw.rotation.set(0.46, 0, 0);
+        p.jaw.position.y = this.garyJawRestY - 0.011;
+      }
       if (p.armR) p.armR.rotation.set(-2.35, 0.12, -0.45);
       if (p.armRFore) p.armRFore.rotation.set(-0.42, 0, 0.3);
       if (p.armL) p.armL.rotation.set(0.15, 0, 0.12);
@@ -694,11 +749,14 @@ export class MonsterVisualRig {
     } else {
       // MID_STRIDE — twisted dead sprint frozen inches away!
       if (p.torso) {
-        p.torso.position.y = 1.20;
-        p.torso.rotation.set(0.42, -0.22, 0.12);
+        p.torso.position.y = baseY - 0.10;
+        p.torso.rotation.set(0.40, -0.22, 0.12);
       }
-      if (p.head) p.head.rotation.set(-0.44, 0.24, -0.52);
-      if (p.jaw) p.jaw.rotation.set(0.64, 0, 0);
+      if (p.head) p.head.rotation.set(-0.42, 0.24, -0.52);
+      if (p.jaw) {
+        p.jaw.rotation.set(0.62, 0, 0);
+        p.jaw.position.y = this.garyJawRestY - 0.016;
+      }
       if (p.armL) p.armL.rotation.set(-1.45, 0.1, 0.25);
       if (p.armLFore) p.armLFore.rotation.set(-0.62, 0, 0);
       if (p.armR) p.armR.rotation.set(0.65, 0, -0.22);

@@ -161,6 +161,7 @@ async function boot(): Promise<void> {
     audio.ensureStarted();
     audio.stopHoldMusic();
     audio.stopVoice(false);
+    audio.resetShiftCooldowns();
     cutscene.cancel();
     resetScoreReporter();
     sim.reset(kind, 'playing');
@@ -272,7 +273,7 @@ async function boot(): Promise<void> {
           break;
         case 'monster_step': {
           const r = relOf(ev.x ?? sim.monster.x, ev.z ?? sim.monster.z);
-          audio.playMonsterStep(r.relX, r.dist, Boolean(ev.sprinting));
+          audio.playMonsterStep(r.relX, r.dist, Boolean(ev.sprinting), sim.time);
           break;
         }
         case 'monster_neck_crack': {
@@ -282,7 +283,7 @@ async function boot(): Promise<void> {
         }
         case 'monster_spot': {
           const r = relOf(ev.x ?? sim.monster.x, ev.z ?? sim.monster.z);
-          audio.playHorrorSpotSting(r.dist, sim.time);
+          audio.playHorrorSpotSting(r.dist, sim.time, r.relX);
           break;
         }
         case 'blackout_surge': {
@@ -331,8 +332,23 @@ async function boot(): Promise<void> {
           break;
         }
         case 'gary_freeze': {
-          const r = relOf(ev.x, ev.z);
-          audio.playGaryFreezeSting(r.dist);
+          const r = relOf(ev.x ?? sim.monster.x, ev.z ?? sim.monster.z);
+          audio.playGaryFreezeSting(r.dist, sim.time, r.relX);
+          break;
+        }
+        case 'gary_vanish': {
+          const r = relOf(ev.x ?? sim.monster.x, ev.z ?? sim.monster.z);
+          audio.playGaryVanish(r.relX, r.dist);
+          break;
+        }
+        case 'gary_ambush_reveal': {
+          const r = relOf(ev.x ?? sim.monster.x, ev.z ?? sim.monster.z);
+          audio.playGaryAmbushReveal(r.relX, r.dist, sim.time);
+          break;
+        }
+        case 'gary_shift': {
+          const r = relOf(ev.x ?? sim.monster.x, ev.z ?? sim.monster.z);
+          audio.playGaryShift(r.relX, r.dist, ev.label ?? 'scrape', sim.time);
           break;
         }
         case 'gary_excuse': {
@@ -634,6 +650,7 @@ async function boot(): Promise<void> {
         | 'win'
         | 'gary_jazz'
         | 'jumpscare'
+        | 'gary_jumpscare'
         | 'cover'
         | 'intro'
         | 'comms_tape'
@@ -736,6 +753,17 @@ async function boot(): Promise<void> {
         sim.monster.x = 0.0;
         sim.monster.z = 0.0;
         sim.monster.yaw = 0.0;
+        sim.stats.caughtByMonster = true;
+        sim.mode = 'dead';
+        jumpscareTimer = 0.65;
+      } else if (preset === 'gary_jumpscare') {
+        startShift('gary');
+        sim.player.x = 0.0;
+        sim.player.z = 1.1;
+        sim.monster.x = 0.0;
+        sim.monster.z = 0.0;
+        sim.monster.yaw = 0.0;
+        sim.monster.vanishTimer = 0;
         sim.stats.caughtByMonster = true;
         sim.mode = 'dead';
         jumpscareTimer = 0.65;
@@ -863,7 +891,9 @@ async function boot(): Promise<void> {
 
     let scareAmount = 0;
     let csOut: CutsceneFrameOutput | null = null;
-    const monsterDist = Math.hypot(sim.player.x - sim.monster.x, sim.player.z - sim.monster.z);
+    const rawMonsterDist = Math.hypot(sim.player.x - sim.monster.x, sim.player.z - sim.monster.z);
+    // When Gary vanishes into the dark, heartbeat/breathing drops into eerie silence until he reappears behind you!
+    const monsterDist = sim.monster.kind === 'gary' && sim.monster.vanishTimer > 0 ? 28.0 : rawMonsterDist;
     const rawDanger =
       sim.mode === 'playing' && !cutscene.isActive()
         ? THREE.MathUtils.clamp(1 - (monsterDist - 1.5) / 10.5, 0, 1)

@@ -236,7 +236,7 @@ export class ContractorHud {
             </button>
             <button class="wv-shift-btn" id="wv-shift-gary" type="button">
               <div class="wv-shift-name">CHAPTER II: GARY (404)</div>
-              <div class="wv-shift-desc">Former contractor who only moves when unseen or during your involuntary blinks.</div>
+              <div class="wv-shift-desc">Former contractor who vanishes when you look away or blink, relocating into your blind spots.</div>
             </button>
           </div>
 

@@ -109,11 +109,16 @@ await page.waitForTimeout(400);
 await page.screenshot({ path: path.join(OUT, '05b_win_report.png') });
 console.log('[QA] Saved 05b_win_report.png');
 
-// 5b. Visceral Jumpscare face-lunge frame!
+// 5b. Visceral Jumpscare face-lunge frames (The Librarian + Gary!)
 await page.evaluate(() => window.__WARRANTY_VOID__.stageShot('jumpscare'));
 await page.waitForTimeout(180);
 await page.screenshot({ path: path.join(OUT, '06_jumpscare.png') });
 console.log('[QA] Saved 06_jumpscare.png');
+
+await page.evaluate(() => window.__WARRANTY_VOID__.stageShot('gary_jumpscare'));
+await page.waitForTimeout(180);
+await page.screenshot({ path: path.join(OUT, '06b_gary_jumpscare.png') });
+console.log('[QA] Saved 06b_gary_jumpscare.png');
 
 // 5c. Director's Cut Cinematic Intro, Live Dictaphone Comms HUD & Escape Epilogue Cutscene!
 await page.evaluate(() => window.__WARRANTY_VOID__.stageShot('intro'));
@@ -198,11 +203,11 @@ await page.screenshot({ path: path.join(OUT, 'cover_raw.png') });
 console.log('[QA] Saved cover_raw.png');
 
 // Wait briefly for all background voiceover + SFX preloads to finish
-for (let i = 0; i < 25 && audio200.size < 45; i++) {
+for (let i = 0; i < 30 && audio200.size < 51; i++) {
   await page.waitForTimeout(150);
 }
 await browser.close();
-console.log(`[QA] ElevenLabs Audio MP3s loaded HTTP 200: ${audio200.size}/45 (28 SFX + 17 Voiceovers)`);
+console.log(`[QA] ElevenLabs Audio MP3s loaded HTTP 200: ${audio200.size}/51 (34 SFX + 17 Voiceovers)`);
 
 if (errors.length > 0) {
   console.error('[QA] Console/Page errors:', errors);

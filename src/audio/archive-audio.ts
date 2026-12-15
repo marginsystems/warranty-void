@@ -50,6 +50,12 @@ const ELEVENLABS_SFX = {
   bookSlam: './audio/book_slam_dark.mp3',
   crawlScrape: './audio/monster_crawl_scrape.mp3',
   thunder: './audio/thunder_distant.mp3',
+  garyScrape: './audio/gary_scrape_stone.mp3',
+  garyJointPop: './audio/gary_joint_pop.mp3',
+  garyVanish: './audio/gary_vanish_whoosh.mp3',
+  garyAppearSub: './audio/gary_appear_sub.mp3',
+  garyWhisperBehind: './audio/gary_whisper_behind.mp3',
+  garyDistantClatter: './audio/gary_distant_clatter.mp3',
 } as const;
 
 export type SfxKey = keyof typeof ELEVENLABS_SFX;
@@ -99,6 +105,10 @@ export class ArchiveAudioEngine {
   private heartbeatFallbackAccum = 0;
   private dreadTimer = 7.5;
   private lastSpotStingAt = -10;
+  private lastGaryFreezeAt = -10;
+  private lastGaryAmbushAt = -20;
+  private lastGaryShiftAt = -10;
+  private lastMonsterStepAt = -10;
   private holdMusicInterval: number | null = null;
   private holdStep = 0;
 
@@ -787,19 +797,33 @@ export class ArchiveAudioEngine {
     src.start(now, 0, 0.92);
   }
 
-  playMonsterStep(relX: number, dist: number, sprinting: boolean): void {
+  /** Sim time restarts at 0 on each shift, so stored sim-time cooldown stamps must be cleared. */
+  resetShiftCooldowns(): void {
+    this.lastSpotStingAt = -10;
+    this.lastGaryFreezeAt = -10;
+    this.lastGaryAmbushAt = -20;
+    this.lastGaryShiftAt = -10;
+    this.lastMonsterStepAt = -10;
+  }
+
+  playMonsterStep(relX: number, dist: number, sprinting: boolean, simTime = -1): void {
     if (dist > 17) return;
+    if (simTime >= 0) {
+      const minGap = sprinting ? 0.42 : 0.62;
+      if (simTime - this.lastMonsterStepAt < minGap) return;
+      this.lastMonsterStepAt = simTime;
+    }
     const { pan, atten } = this.panFromRel(relX, dist);
     const key: SfxKey = sprinting ? 'stepSprint' : 'stepStalk';
-    const dur = sprinting ? 0.42 : 0.52;
+    const dur = sprinting ? 0.36 : 0.46;
     const offset = Math.random() * (sprinting ? 1.4 : 0.7);
-    const vol = Math.min(0.95, (sprinting ? 0.82 : 0.52) * Math.max(0.14, atten));
-    const lp = Math.max(900, 12000 - dist * 550);
+    const vol = Math.min(0.64, (sprinting ? 0.58 : 0.42) * Math.max(0.12, atten));
+    const lp = Math.max(850, 10500 - dist * 520);
     this.playSample(key, {
       volume: vol,
       pan,
-      rate: sprinting ? 1.0 + Math.random() * 0.16 : 0.86 + Math.random() * 0.16,
-      reverbSend: 0.48,
+      rate: sprinting ? 0.98 + Math.random() * 0.14 : 0.86 + Math.random() * 0.16,
+      reverbSend: 0.46,
       offset,
       duration: dur,
       lowpassHz: lp,
@@ -817,14 +841,14 @@ export class ArchiveAudioEngine {
     });
   }
 
-  playHorrorSpotSting(dist: number, simTime: number): void {
+  playHorrorSpotSting(dist: number, simTime: number, relX = 0): void {
     if (simTime - this.lastSpotStingAt < 5.0) return;
     this.lastSpotStingAt = simTime;
     const vol = Math.min(0.92, 0.34 + 0.65 / Math.max(1.0, dist * 0.22));
     if (this.playSample('spotSting', { volume: vol, rate: 0.96 + Math.random() * 0.08, reverbSend: 0.45 })) {
       return;
     }
-    this.playGaryFreezeSting(dist);
+    this.playGaryFreezeSting(dist, simTime, relX);
   }
 
   playJumpscare(): void {
@@ -869,28 +893,80 @@ export class ArchiveAudioEngine {
     });
   }
 
-  playGaryFreezeSting(dist: number): void {
-    const vol = Math.min(0.82, 0.25 + 0.55 / Math.max(1.0, dist * 0.24));
-    if (this.playSample('spotSting', { volume: vol, rate: 1.04 + Math.random() * 0.1, reverbSend: 0.4, duration: 1.4 })) {
+  playGaryFreezeSting(dist: number, simTime = -1, relX = 0): void {
+    // Subtle crisp dry skeletal joint lock when catching Gary on normal glances (strict 3.5s anti-spam cooldown!)
+    if (simTime >= 0) {
+      if (simTime - this.lastGaryFreezeAt < 3.5) return;
+      this.lastGaryFreezeAt = simTime;
+    }
+    const { pan, atten } = this.panFromRel(relX, dist);
+    const vol = Math.min(0.32, 0.28 * Math.max(0.24, atten));
+    if (this.playSample('garyJointPop', { volume: vol, pan, rate: 0.90 + Math.random() * 0.18, reverbSend: 0.42 })) {
       return;
     }
-    if (!this.ctx || !this.masterGain) return;
-    const now = this.ctx.currentTime;
-    for (const f of [220, 233.08, 466.16]) {
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.value = f;
-      const lp = this.ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 900;
-      g.gain.setValueAtTime(vol * 0.25, now);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
-      osc.connect(lp);
-      lp.connect(g);
-      g.connect(this.masterGain);
-      osc.start(now);
-      osc.stop(now + 0.35);
+    this.playSample('neckCrack', { volume: vol * 0.75, pan, rate: 0.94 + Math.random() * 0.12, reverbSend: 0.35 });
+  }
+
+  /** Deep atmospheric sub-bass dread swell ONLY when spinning around to find Gary relocated in a blind spot! */
+  playGaryAmbushReveal(relX: number, dist: number, simTime: number): void {
+    if (simTime - this.lastGaryAmbushAt < 12.0) {
+      this.playGaryFreezeSting(dist, simTime, relX);
+      return;
+    }
+    this.lastGaryAmbushAt = simTime;
+    this.lastGaryFreezeAt = simTime;
+    const { pan, atten } = this.panFromRel(relX, dist);
+    const vol = Math.min(0.64, 0.36 + 0.34 * Math.max(0.2, atten));
+    this.playSample('garyAppearSub', {
+      volume: vol,
+      pan: pan * 0.45,
+      rate: 0.95 + Math.random() * 0.10,
+      reverbSend: 0.55,
+    });
+  }
+
+  /** Subtle cold vacuum air-drop hush when Gary vanishes behind your back! */
+  playGaryVanish(relX: number, dist: number): void {
+    const { pan, atten } = this.panFromRel(relX, dist);
+    const vol = Math.min(0.38, 0.36 * Math.max(0.35, atten));
+    this.playSample('garyVanish', {
+      volume: vol,
+      pan,
+      rate: 0.92 + Math.random() * 0.14,
+      reverbSend: 0.62,
+      lowpassHz: 4200,
+    });
+  }
+
+  /** Restrained, varied unseen skeletal shift foley (bone scrape, distant aisle creak, or behind-ear rasp). */
+  playGaryShift(relX: number, dist: number, mode: string, simTime: number): void {
+    if (simTime - this.lastGaryShiftAt < 1.15) return;
+    this.lastGaryShiftAt = simTime;
+    const { pan, atten } = this.panFromRel(relX, dist);
+    if (mode === 'whisper') {
+      const sidePan = relX >= 0 ? Math.max(0.65, pan) : Math.min(-0.65, pan);
+      this.playSample('garyWhisperBehind', {
+        volume: Math.min(0.46, 0.44 * Math.max(0.42, atten)),
+        pan: sidePan,
+        rate: 0.92 + Math.random() * 0.14,
+        reverbSend: 0.35,
+      });
+    } else if (mode === 'clatter') {
+      this.playSample('garyDistantClatter', {
+        volume: Math.min(0.36, 0.34 * Math.max(0.28, atten)),
+        pan,
+        rate: 0.88 + Math.random() * 0.20,
+        reverbSend: 0.68,
+        lowpassHz: Math.max(1200, 7500 - dist * 350),
+      });
+    } else {
+      this.playSample('garyScrape', {
+        volume: Math.min(0.34, 0.32 * Math.max(0.24, atten)),
+        pan,
+        rate: 0.88 + Math.random() * 0.22,
+        reverbSend: 0.54,
+        lowpassHz: Math.max(1100, 8200 - dist * 380),
+      });
     }
   }
 

@@ -128,6 +128,7 @@ export class WarrantyVoidSim {
   private stepAccum = 0;
   private monsterStepAccum = 0;
   private monsterFootstepDist = 0;
+  private monsterStepCooldown = 0;
   private monsterTwitchTimer = 2.8;
   private rngState = 1337;
   private repathTimer = 0;
@@ -174,6 +175,7 @@ export class WarrantyVoidSim {
     this.stepAccum = 0;
     this.monsterStepAccum = 0;
     this.monsterFootstepDist = 0;
+    this.monsterStepCooldown = 0;
     this.monsterTwitchTimer = 2.8;
     this.repathTimer = 0;
 
@@ -233,6 +235,10 @@ export class WarrantyVoidSim {
       twitchImpulse: 0,
       twitchSign: 1,
       spotCooldown: 0,
+      vanishTimer: 0,
+      relocateCooldown: 2.5,
+      wasRelocated: false,
+      flankSign: 1,
     };
 
     this.fuses = this.layout.fuses.map((f) => ({ ...f, collected: false }));
@@ -945,10 +951,13 @@ export class WarrantyVoidSim {
     const m = this.monster;
     m.politeExcuseTimer = Math.max(0, m.politeExcuseTimer - dt);
     m.spotCooldown = Math.max(0, m.spotCooldown - dt);
+    m.relocateCooldown = Math.max(0, m.relocateCooldown - dt);
     m.twitchImpulse = Math.max(0, m.twitchImpulse - dt * 2.8);
+    this.monsterStepCooldown = Math.max(0, this.monsterStepCooldown - dt);
 
     if (m.stunTimer > 0) {
       m.stunTimer = Math.max(0, m.stunTimer - dt);
+      m.vanishTimer = 0;
       m.speed = 0;
       if (m.stunTimer <= 0) {
         m.librarianState = 'PATROL';
@@ -962,6 +971,76 @@ export class WarrantyVoidSim {
     } else {
       this.stepGary(dt, events);
     }
+  }
+
+  /**
+   * Finds a walkable NavGrid point strictly OUTSIDE the player's current field of view
+   * (behind or flanking left/right at a terrifying yet fair 3.8m..9.5m distance) so Gary
+   * (or The Librarian during a pitch blackout) can vanish and reappear from an unexpected angle!
+   */
+  private findBlindSpotRelocationPoint(
+    prevX: number,
+    prevZ: number,
+    minDist = 3.8,
+    maxDist = 9.4,
+  ): Vec2 | null {
+    const p = this.player;
+    const fwdX = -Math.sin(p.yaw);
+    const fwdZ = -Math.cos(p.yaw);
+    const oldAngle = Math.atan2(prevX - p.x, prevZ - p.z);
+
+    const primary: Vec2[] = [];
+    const fallback: Vec2[] = [];
+
+    const candidates: Vec2[] = [];
+    for (const wp of this.layout.patrolWaypoints) {
+      candidates.push({ x: wp.x, z: wp.z });
+    }
+    for (let ring = 0; ring < 3; ring++) {
+      const radius = 4.2 + ring * 2.1;
+      for (let i = 0; i < 16; i++) {
+        const ang = (i / 16) * Math.PI * 2 + ring * 0.21;
+        const cx = p.x + Math.sin(ang) * radius;
+        const cz = p.z + Math.cos(ang) * radius;
+        const cell = this.nav.worldToCell(cx, cz);
+        if (this.nav.isWalkable(cell.c, cell.r)) {
+          candidates.push(this.nav.cellToWorld(cell.c, cell.r));
+        }
+      }
+    }
+
+    for (const pt of candidates) {
+      const dx = pt.x - p.x;
+      const dz = pt.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < minDist || dist > maxDist) continue;
+
+      // Must be strictly OUTSIDE player's view cone (behind or sharp side flank)
+      // OR fully occluded behind a solid bookcase wall so he never pops visibly into thin air!
+      const dot = (dx * fwdX + dz * fwdZ) / dist;
+      const hasLos = hasLineOfSight(p.x, p.z, pt.x, pt.z, this.colliders);
+      if (dot > 0.14 && hasLos) continue;
+      if (dot > 0.42) continue;
+
+      // Verify clean collision clearance & genuinely distinct location from where he was last seen
+      const safe = resolveCircleCollisions(pt, 0.44, this.colliders, 2);
+      if (Math.hypot(safe.x - pt.x, safe.z - pt.z) > 0.22) continue;
+      if (Math.hypot(safe.x - prevX, safe.z - prevZ) < 2.6) continue;
+
+      const newAngle = Math.atan2(safe.x - p.x, safe.z - p.z);
+      let angleDiff = Math.abs(newAngle - oldAngle);
+      if (angleDiff > Math.PI) angleDiff = Math.PI * 2 - angleDiff;
+
+      if (angleDiff >= 1.05 && dot <= 0.10) {
+        primary.push(safe);
+      } else {
+        fallback.push(safe);
+      }
+    }
+
+    const pool = primary.length > 0 ? primary : fallback;
+    if (pool.length === 0) return null;
+    return pool[Math.floor(this.rand() * pool.length)];
   }
 
   private stepLibrarian(dt: number, events: SimEvent[]): void {
@@ -1097,6 +1176,25 @@ export class WarrantyVoidSim {
     let isSprinting = false;
 
     if (m.librarianState === 'PATROL') {
+      // During a pitch blackout while completely unobserved at range, she can silently slip into a flanking doorway!
+      if (
+        this.blackoutTimer > 0.8 &&
+        !seeingLib &&
+        distToPlayer > 7.8 &&
+        m.relocateCooldown <= 0 &&
+        this.rand() < 0.08
+      ) {
+        const slip = this.findBlindSpotRelocationPoint(m.x, m.z, 5.2, 9.6);
+        if (slip) {
+          m.x = slip.x;
+          m.z = slip.z;
+          m.yaw = Math.atan2(p.x - m.x, p.z - m.z);
+          m.path = [];
+          m.lurkPauseTimer = 1.4;
+          m.relocateCooldown = 14.0;
+        }
+      }
+
       // Unsettling corner-lurk pause: occasionally stops motionless listening at intersections!
       if (m.lurkPauseTimer > 0) {
         m.lurkPauseTimer -= dt;
@@ -1154,12 +1252,13 @@ export class WarrantyVoidSim {
       }
     }
 
-    // Spatialized ElevenLabs monster footsteps!
+    // Spatialized ElevenLabs monster footsteps (paced cleanly so they never spam-stack!)
     const moved = Math.hypot(m.x - prevX, m.z - prevZ);
     this.monsterFootstepDist += moved;
-    const stepSpacing = isSprinting ? 1.15 : 1.55;
-    if (this.monsterFootstepDist >= stepSpacing) {
+    const stepSpacing = isSprinting ? 1.38 : 1.85;
+    if (this.monsterFootstepDist >= stepSpacing && this.monsterStepCooldown <= 0) {
       this.monsterFootstepDist = 0;
+      this.monsterStepCooldown = isSprinting ? 0.44 : 0.68;
       events.push({ type: 'monster_step', x: m.x, z: m.z, sprinting: isSprinting });
     }
 
@@ -1177,6 +1276,45 @@ export class WarrantyVoidSim {
     // Involuntary Blink Countdown
     if (p.blinkTimer > 0) {
       p.blinkTimer = Math.max(0, p.blinkTimer - dt);
+    }
+
+    // 1. SHADOW VANISH PHASE: Gary completely disappeared into the dark when you looked away!
+    // You look back at an empty hallway and don't know where to look until he materializes in a blind spot!
+    if (m.vanishTimer > 0) {
+      m.vanishTimer = Math.max(0, m.vanishTimer - dt);
+      m.observedByPlayer = false;
+      m.wasObservedLastFrame = false;
+      m.garyState = 'STALK';
+      m.speed = 0;
+      p.composure = Math.min(1.0, p.composure + dt * 0.12);
+
+      if (m.vanishTimer <= 0) {
+        const spot =
+          this.findBlindSpotRelocationPoint(m.x, m.z, 3.8, 8.8) ??
+          this.findBlindSpotRelocationPoint(m.x, m.z, 3.6, 13.5);
+        if (!spot) {
+          // No blind spot this frame: stay hidden and retry shortly instead of revealing him in place.
+          m.vanishTimer = 0.25;
+          return;
+        }
+        m.x = spot.x;
+        m.z = spot.z;
+        m.yaw = Math.atan2(p.x - m.x, p.z - m.z);
+        m.garyPose = GARY_POSES[Math.floor(this.rand() * GARY_POSES.length)];
+        m.wasRelocated = true;
+        m.path = [];
+        m.pathIndex = 0;
+        m.flankSign = this.rand() < 0.5 ? -1 : 1;
+        // Subtle chilling whisper or distant floorboard creak from his brand-new blind-spot angle!
+        const newDist = Math.hypot(p.x - m.x, p.z - m.z);
+        events.push({
+          type: 'gary_shift',
+          x: m.x,
+          z: m.z,
+          label: newDist < 6.4 ? 'whisper' : 'clatter',
+        });
+      }
+      return;
     }
 
     const viewRange = p.flashlightOn ? 22.0 : 12.5;
@@ -1202,13 +1340,23 @@ export class WarrantyVoidSim {
       m.garyState = 'FROZEN_POSE';
       m.speed = 0;
 
-      // Snap violently into a deeply unsettling frozen horror pose whenever you catch him!
+      // Snap rigid into a twisted skeletal pose when you catch sight of him!
       if (!m.wasObservedLastFrame) {
         const poseIdx = Math.floor(this.rand() * GARY_POSES.length);
         m.garyPose = GARY_POSES[poseIdx];
         m.yaw = Math.atan2(p.x - m.x, p.z - m.z);
-        events.push({ type: 'monster_neck_crack', x: m.x, z: m.z });
-        events.push({ type: 'gary_freeze', x: m.x, z: m.z, label: m.garyPose });
+        const distNow = Math.hypot(p.x - m.x, p.z - m.z);
+
+        if (m.wasRelocated && distNow < 10.5) {
+          // Terrifying ambush reveal: you spun around and caught him standing somewhere totally unexpected!
+          m.wasRelocated = false;
+          p.composure = Math.max(0.18, p.composure - 0.22);
+          events.push({ type: 'gary_ambush_reveal', x: m.x, z: m.z, label: m.garyPose });
+        } else {
+          // Quiet crisp dry skeletal joint-lock (NO spammy loud spot screech on every mouse glance!)
+          m.wasRelocated = false;
+          events.push({ type: 'gary_freeze', x: m.x, z: m.z, label: m.garyPose });
+        }
       }
 
       // Staring at Gary drains Composure until involuntary blink!
@@ -1216,19 +1364,71 @@ export class WarrantyVoidSim {
       const drainRate = dist < 5.0 ? 0.36 : 0.24;
       p.composure = Math.max(0, p.composure - dt * drainRate);
       if (p.composure <= 0) {
-        p.blinkTimer = 0.48;
+        p.blinkTimer = 0.52;
         p.composure = 1.0;
         this.stats.lastActionCause = 'Blinked While Gary Was Standing Behind You';
         events.push({ type: 'player_blink' });
       }
     } else {
-      // Unobserved (or player blinking!) -> Gary STALKS rapidly with frantic slapping footsteps!
+      // Unobserved (you looked away or blinked!)
+      const distBefore = Math.hypot(p.x - m.x, p.z - m.z);
+
+      // PSYCHOLOGICAL TERROR: The moment you break eye contact or blink, Gary often VANISHES
+      // instead of trudging predictably down the same straight hallway!
+      if (
+        m.wasObservedLastFrame &&
+        m.relocateCooldown <= 0 &&
+        this.phoneActiveTimer <= 0 &&
+        distBefore > 2.25
+      ) {
+        const vanishChance = p.blinkTimer > 0 ? 0.72 : 0.62;
+        if (this.rand() < vanishChance) {
+          m.relocateCooldown = 5.5 + this.rand() * 3.5;
+          m.flankSign = this.rand() < 0.5 ? -1 : 1;
+
+          if (this.rand() < 0.48) {
+            // Variant B: Disappear completely into darkness for 1.35..2.35s so player scans an EMPTY corridor in dread!
+            events.push({ type: 'gary_vanish', x: m.x, z: m.z });
+            m.vanishTimer = 1.35 + this.rand() * 1.0;
+            m.speed = 0;
+            m.path = [];
+            m.wasObservedLastFrame = false;
+            return;
+          } else {
+            // Variant A: Immediately relocate unseen into a blind-spot aisle or behind player's back!
+            const spot = this.findBlindSpotRelocationPoint(m.x, m.z, 3.8, 9.2);
+            if (spot) {
+              events.push({ type: 'gary_vanish', x: m.x, z: m.z });
+              m.x = spot.x;
+              m.z = spot.z;
+              m.yaw = Math.atan2(p.x - m.x, p.z - m.z);
+              m.garyPose = GARY_POSES[Math.floor(this.rand() * GARY_POSES.length)];
+              m.wasRelocated = true;
+              m.path = [];
+              m.pathIndex = 0;
+              if (this.rand() < 0.65) {
+                const newDist = Math.hypot(p.x - m.x, p.z - m.z);
+                events.push({
+                  type: 'gary_shift',
+                  x: m.x,
+                  z: m.z,
+                  label: newDist < 6.0 ? 'whisper' : 'clatter',
+                });
+              }
+              m.wasObservedLastFrame = false;
+              return;
+            }
+          }
+        }
+      }
+
+      // Active unseen flanking stalk: curves around shelves laterally when at medium range instead of predictable straight lines!
       m.garyState = 'STALK';
-      p.composure = Math.min(1.0, p.composure + dt * 0.25);
+      p.composure = Math.min(1.0, p.composure + dt * 0.24);
 
       let goalX = p.x;
       let goalZ = p.z;
-      if (this.phoneActiveTimer > 0 && Math.hypot(p.x - m.x, p.z - m.z) > 4.5) {
+      if (this.phoneActiveTimer > 0 && distBefore > 4.5) {
         goalX = this.layout.deskPhone.interactPos.x;
         goalZ = this.layout.deskPhone.interactPos.z;
         if (!this.phoneDecoyAwarded && Math.hypot(goalX - m.x, goalZ - m.z) < 2.8) {
@@ -1237,31 +1437,52 @@ export class WarrantyVoidSim {
           this.stats.successfulDecoys++;
           events.push({ type: 'decoy_bonus', points: 300, label: 'HOLD-MUSIC HYPNOSIS +300' });
         }
+      } else if (distBefore > 4.4 && p.blinkTimer <= 0) {
+        // Lateral flanking target: offsets perpendicular to player-to-Gary line so he cuts through side aisles!
+        const nx = (p.x - m.x) / Math.max(0.1, distBefore);
+        const nz = (p.z - m.z) / Math.max(0.1, distBefore);
+        const perpX = -nz * m.flankSign;
+        const perpZ = nx * m.flankSign;
+        const flankX = p.x + perpX * 3.1 - nx * 1.4;
+        const flankZ = p.z + perpZ * 3.1 - nz * 1.4;
+        const flankCell = this.nav.findNearestWalkable(flankX, flankZ);
+        if (flankCell) {
+          const fw = this.nav.cellToWorld(flankCell.c, flankCell.r);
+          goalX = fw.x;
+          goalZ = fw.z;
+        }
       }
 
       this.repathTimer -= dt;
       if (this.repathTimer <= 0 || m.path.length === 0) {
-        this.repathTimer = 0.25;
+        this.repathTimer = 0.34;
         m.path = this.nav.findPath(m.x, m.z, goalX, goalZ);
         m.pathIndex = 0;
       }
 
       const prevX = m.x;
       const prevZ = m.z;
-      const stalkSpeed = p.blinkTimer > 0 ? 6.4 : 5.5;
+      const stalkSpeed = p.blinkTimer > 0 ? 5.8 : 4.9;
       this.advanceMonsterAlongPath(stalkSpeed, dt);
 
+      // Subtle, restrained skeletal scraping / bone shift audio (spaced cleanly, ZERO loud footstep spam!)
       const moved = Math.hypot(m.x - prevX, m.z - prevZ);
       this.monsterFootstepDist += moved;
-      if (this.monsterFootstepDist >= 1.05) {
+      if (this.monsterFootstepDist >= 2.75 && this.monsterStepCooldown <= 0) {
         this.monsterFootstepDist = 0;
-        events.push({ type: 'monster_step', x: m.x, z: m.z, sprinting: true });
+        this.monsterStepCooldown = 1.35 + this.rand() * 0.75;
+        events.push({
+          type: 'gary_shift',
+          x: m.x,
+          z: m.z,
+          label: this.rand() < 0.62 ? 'scrape' : 'clatter',
+        });
       }
 
       this.monsterStepAccum += moved;
-      if (this.monsterStepAccum > 5.8 && m.politeExcuseTimer <= 0) {
+      if (this.monsterStepAccum > 8.5 && m.politeExcuseTimer <= 0) {
         this.monsterStepAccum = 0;
-        m.politeExcuseTimer = 7.5;
+        m.politeExcuseTimer = 11.5;
         events.push({ type: 'gary_excuse', x: m.x, z: m.z });
       }
 

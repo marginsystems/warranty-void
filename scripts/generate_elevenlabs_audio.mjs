@@ -167,6 +167,42 @@ const SOUNDS = [
     prompt_influence: 0.55,
     text: 'Heavy industrial electrical breaker power surge chime and low resonant metallic vault unlock tone reverberating in a dark concrete corridor',
   },
+  {
+    file: 'gary_scrape_stone.mp3',
+    duration_seconds: 1.6,
+    prompt_influence: 0.55,
+    text: 'Quiet eerie dry skeletal bone and worn sole slowly scraping softly across old wooden library floorboards in dead silence, subtle unsettling horror foley, restrained',
+  },
+  {
+    file: 'gary_joint_pop.mp3',
+    duration_seconds: 1.0,
+    prompt_influence: 0.6,
+    text: 'Subtle dry hollow skeletal knuckle and vertebrae bone click-pop locking rigid in a dead quiet dark hallway, crisp minimal close horror foley',
+  },
+  {
+    file: 'gary_vanish_whoosh.mp3',
+    duration_seconds: 1.5,
+    prompt_influence: 0.55,
+    text: 'Subtle chilling cold air pressure drop and eerie reversed hollow vacuum hush as an unseen presence suddenly vanishes from a dark silent corridor, psychological horror, no scream',
+  },
+  {
+    file: 'gary_appear_sub.mp3',
+    duration_seconds: 2.4,
+    prompt_influence: 0.55,
+    text: 'Deep terrifying horror movie low-frequency sub-bass dread swell with faint dissonant bowed contrabass tension when turning around to find a figure standing behind you, cinematic dread, no loud screech',
+  },
+  {
+    file: 'gary_whisper_behind.mp3',
+    duration_seconds: 2.0,
+    prompt_influence: 0.55,
+    text: 'Barely audible spine-chilling cold hollow dead rasp and faint eerie breath right behind one ear in a silent dark library, psychological horror whisper, restrained subtle',
+  },
+  {
+    file: 'gary_distant_clatter.mp3',
+    duration_seconds: 1.8,
+    prompt_influence: 0.55,
+    text: 'Subtle distant hollow wooden floorboard creak and faint shifting weight from an unseen adjacent dark library aisle, unsettling paranormal presence foley',
+  },
 ];
 
 async function generateOne(spec) {
