@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GaryPose, MonsterKind, MonsterSimState } from '../sim/types.ts';
+import { applyArchiveDynamicBounce } from './archive-bounce.ts';
 import { createGaryNameTagTexture } from './pbr-textures.ts';
 
 /**
@@ -34,7 +35,7 @@ float wvNoise3(vec3 p) {
 }
 `;
 
-function patchHorrorSculptMaterial(
+export function patchHorrorSculptMaterial(
   mat: THREE.MeshStandardMaterial,
   variant: 'gary_bone' | 'lib_cloth' | 'lib_skin' | 'blindfold',
   lowPowerSoftwareGl = false,
@@ -364,6 +365,11 @@ export class MonsterVisualRig {
     }
 
     this.group.add(this.garyRoot);
+    if (!this.lowPowerSoftwareGl) {
+      applyArchiveDynamicBounce(this.group, {
+        excludeNames: ['Lib_DarkVoid', 'Gary_Dark', 'Lib_EyeGlint', 'Gary_EyeGlint'],
+      });
+    }
     this.activeKind = null;
     this.setActiveKind('librarian');
   }

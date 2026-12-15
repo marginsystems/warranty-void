@@ -5,6 +5,12 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { ArchiveAudioEngine } from './audio/archive-audio.ts';
 import { reportContractorScore, reportEscapeSpeedrun, resetScoreReporter } from './game/owa-bridge.ts';
 import { CutsceneDirector, type CutsceneFrameOutput } from './render/cutscene-director.ts';
+import {
+  applyArchiveLightmapBounce,
+  createArchiveBounceController,
+  type ArchiveBounceController,
+} from './render/archive-bounce.ts';
+import { buildArchiveBounceScene } from './render/archive-bounce-scene.ts';
 import { applyCyclesLightmapsToArchive, loadCyclesLightMaps } from './render/lightmap-material.ts';
 import { MonsterVisualRig } from './render/monster-rig.ts';
 import { createHorrorPostPipeline } from './render/post-pipeline.ts';
@@ -107,11 +113,12 @@ async function boot(): Promise<void> {
 
   // 3. Core Subsystems
   const post = createHorrorPostPipeline(renderer, scene, camera, isSoftwareGl);
-  const viewmodels = new FirstPersonViewmodels(camera, scene);
+  const viewmodels = new FirstPersonViewmodels(camera, scene, isSoftwareGl);
   const worldObjects = new WorldDynamicObjects(LAYOUT, isSoftwareGl);
   const monsterRig = new MonsterVisualRig(isSoftwareGl);
   scene.add(worldObjects.group);
   scene.add(monsterRig.group);
+  let bounce: ArchiveBounceController | null = null;
 
   let exitSignMat: THREE.MeshBasicMaterial | null = null;
   let lampBulbs: Array<{ mat: THREE.MeshBasicMaterial; pos: THREE.Vector3 }> = [];
@@ -138,9 +145,12 @@ async function boot(): Promise<void> {
 
   requestLock = () => {
     try {
-      renderer.domElement.requestPointerLock?.();
+      const maybePromise = renderer.domElement.requestPointerLock?.() as Promise<void> | undefined;
+      maybePromise?.catch?.(() => {
+        // Headless or browser restriction: fallback drag/arrow look still works!
+      });
     } catch {
-      // Headless or browser restriction — fallback drag/arrow look still works!
+      // Headless or browser restriction: fallback drag/arrow look still works!
     }
   };
 
@@ -594,6 +604,9 @@ async function boot(): Promise<void> {
     hud.setReady(false, 'LOADING ARCHIVE...');
     const manifestRes = await fetch('./archive_manifest.json');
     const manifest = (await manifestRes.json()) as ArchiveManifest;
+    if (!isSoftwareGl) {
+      bounce = createArchiveBounceController(buildArchiveBounceScene(LAYOUT, manifest.lampBulbs));
+    }
 
     const envPromise = isSoftwareGl ? Promise.resolve(null) : new HDRLoader().loadAsync('./hdr/env_archive.hdr');
     const [archiveGltf, lightmaps, envHdr] = await Promise.all([
@@ -616,6 +629,9 @@ async function boot(): Promise<void> {
     dracoLoader.dispose();
 
     const refs = applyCyclesLightmapsToArchive(archiveGltf.scene, manifest, lightmaps, isSoftwareGl);
+    if (!isSoftwareGl) {
+      applyArchiveLightmapBounce(archiveGltf.scene);
+    }
     exitSignMat = refs.exitSignMat;
     lampBulbs = refs.lampBulbs;
     scene.add(archiveGltf.scene);
@@ -626,15 +642,25 @@ async function boot(): Promise<void> {
     assetsReady = true;
     hud.setReady(true);
   } catch (err) {
+    bounce?.dispose();
+    bounce = null;
     console.error('[WARRANTY VOID] Asset load failed:', err);
     hud.setReady(false, 'LOAD ERROR — CHECK CONSOLE');
     return;
   }
 
+  window.addEventListener('beforeunload', () => {
+    bounce?.dispose();
+  });
+
   // Expose QA staging hook for Playwright Chrome Metal verification & pickup-freeze stress testing
   (window as unknown as Record<string, unknown>).__WARRANTY_VOID__ = {
     sim,
     isReady: () => assetsReady,
+    getBounceStats: () => bounce?.stats() ?? null,
+    setBounceEnabled: (on: boolean) => {
+      bounce?.setEnabled(on);
+    },
     startShift: (kind: MonsterKind = 'librarian', withIntro = false) => startShift(kind, withIntro),
     skipCutscene: () => skipActiveCutscene(),
     isCutsceneActive: () => cutscene.isActive(),
@@ -1024,6 +1050,7 @@ async function boot(): Promise<void> {
     const surgeDip = sim.flashlightSurgeTimer > 0 ? Math.min(1, sim.flashlightSurgeTimer / 0.5) : 0;
     viewmodels.update(sim.player, elapsedClock, dt, showFp, rawDanger, surgeDip);
     worldObjects.update(sim, exitSignMat, lampBulbs, elapsedClock, dt, effLightning, csOut?.shutterOverride ?? null);
+    bounce?.update(elapsedClock, sim.blackoutTimer > 0 ? 0.25 : 1.0);
 
     const pulse = 0.72 + 0.28 * Math.sin(elapsedClock * (3.8 + rawDanger * 10.0));
     const danger = Math.min(1, rawDanger * pulse + scareAmount * 0.75);

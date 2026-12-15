@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { WarrantyVoidSim } from '../sim/game-sim.ts';
 import type { LayoutData } from '../sim/types.ts';
+import { applyArchiveDynamicBounce } from './archive-bounce.ts';
 import {
   createArchivePortraitTexture,
   createBrassPlaqueTexture,
@@ -161,8 +162,10 @@ export class WorldDynamicObjects {
   private phantomDuration = 0.42;
   private readonly phantomStart = new THREE.Vector3();
   private readonly phantomEnd = new THREE.Vector3();
+  private readonly lowPowerSoftwareGl: boolean;
 
   constructor(layout: LayoutData, lowPowerSoftwareGl = false) {
+    this.lowPowerSoftwareGl = lowPowerSoftwareGl;
     this.ringGeo.rotateX(-Math.PI * 0.5);
 
     const walnutPbr = createWalnutWoodPbr();
@@ -660,6 +663,10 @@ export class WorldDynamicObjects {
     this.phantomGroup.add(pBody, pHead);
     this.phantomGroup.visible = false;
     this.group.add(this.phantomGroup);
+
+    if (!this.lowPowerSoftwareGl) {
+      applyArchiveDynamicBounce(this.group);
+    }
   }
 
   private buildGothicHorrorAtmosphere(layout: LayoutData): void {
@@ -1442,6 +1449,9 @@ export class WorldDynamicObjects {
           mesh = freeMesh;
         } else {
           mesh = this.createProjectileMesh(pr.kind);
+          if (!this.lowPowerSoftwareGl) {
+            applyArchiveDynamicBounce(mesh);
+          }
           this.group.add(mesh);
         }
         mesh.visible = true;

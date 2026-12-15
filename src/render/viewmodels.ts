@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PlayerSimState } from '../sim/game-sim.ts';
 import type { WeaponId } from '../sim/types.ts';
+import { applyArchiveDynamicBounce } from './archive-bounce.ts';
 import {
   createBluedSteelPbr,
   createDudGrenadePbr,
@@ -57,7 +58,7 @@ export class FirstPersonViewmodels {
   private readonly colorHealthy = new THREE.Color(0xffe7be);
   private readonly colorBrownout = new THREE.Color(0xff9c4a);
 
-  constructor(camera: THREE.PerspectiveCamera, scene: THREE.Scene) {
+  constructor(camera: THREE.PerspectiveCamera, scene: THREE.Scene, lowPowerSoftwareGl = false) {
     camera.add(this.root);
     this.root.add(this.leftHand);
     this.root.add(this.rightHand);
@@ -129,6 +130,7 @@ export class FirstPersonViewmodels {
     // 1. LEFT HAND: AAA INDUSTRIAL CONTRACTOR FLASHLIGHT
     // -------------------------------------------------------------
     this.filamentMat = new THREE.MeshStandardMaterial({
+      name: 'Viewmodel_Filament',
       color: 0xfff8e2,
       emissive: new THREE.Color(0xffdfa2),
       emissiveIntensity: 3.2,
@@ -361,6 +363,9 @@ export class FirstPersonViewmodels {
       this.rightHand.add(g);
     }
     this.rightHand.position.set(0.28, -0.22, -0.46);
+    if (!lowPowerSoftwareGl) {
+      applyArchiveDynamicBounce(this.root, { excludeNames: ['Viewmodel_Filament'] });
+    }
   }
 
   private buildFlagPistol(
