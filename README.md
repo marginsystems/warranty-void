@@ -4,6 +4,8 @@
 
 [![Listed on Open Web Arcade](https://openwebarcade.com/badge.svg)](https://openwebarcade.com/games/warranty-void)
 
+Open Web Arcade also lists other [open-source horror games you can play in a browser](https://openwebarcade.com/collections/open-source-horror-games).
+
 **A fully voiced Cycles-baked first-person comedy-horror stealth story (`v2.2.0`) with photorealistic anatomical horror monsters, vanishing blind-spot stalking AI, 51 ElevenLabs voice & horror audio assets, in-engine 3D cutscenes, and defective contractor gear you must master to survive.**
 
 ![Warranty Void — Confetti Shotgun vs. The Librarian](docs/cover.jpg)
