@@ -1,4 +1,5 @@
 import type { AABB2D, ProjectileBody } from './types.ts';
+import { REMIX } from '../remix.config.ts';
 
 export interface BounceCallbackInfo {
   body: ProjectileBody;
@@ -25,7 +26,7 @@ export function stepProjectile(
   // Substep for zero tunneling even on fast throws!
   const substeps = 3;
   const h = dt / substeps;
-  const restitution = body.kind === 'rubber_chicken' ? 0.68 : 0.42;
+  const restitution = body.kind === 'rubber_chicken' ? REMIX.weapons.chickenBounce : 0.42;
   const floorFriction = body.kind === 'rubber_chicken' ? 0.80 : 0.86;
 
   for (let s = 0; s < substeps; s++) {

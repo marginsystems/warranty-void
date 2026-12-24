@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REMIX } from '../remix.config.ts';
 import type { WarrantyVoidSim } from '../sim/game-sim.ts';
 import type { LayoutData } from '../sim/types.ts';
 import { applyArchiveDynamicBounce } from './archive-bounce.ts';
@@ -549,7 +550,7 @@ export class WorldDynamicObjects {
     this.confettiMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.confettiMesh.frustumCulled = false;
 
-    const palette = [0xff3b9a, 0xffe433, 0x3be6ff, 0x5cff68, 0xff7038, 0xba5eff];
+    const palette = REMIX.weapons.confettiColors;
     const tmpCol = new THREE.Color();
     for (let i = 0; i < this.confettiMax; i++) {
       tmpCol.setHex(palette[i % palette.length]);

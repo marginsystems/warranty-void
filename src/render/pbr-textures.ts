@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REMIX } from '../remix.config.ts';
 
 export interface PbrTextureSet {
   map: THREE.CanvasTexture;
@@ -660,7 +661,7 @@ export function createGaryNameTagTexture(): THREE.CanvasTexture {
   // Shaky black marker "GARY"
   ctx.fillStyle = '#18181c';
   ctx.font = 'italic 900 56px "Courier New", monospace';
-  ctx.fillText('GARY', 128, 122);
+  ctx.fillText(REMIX.gary.shortName, 128, 122);
 
   return toTex(c, true, 1, 1);
 }

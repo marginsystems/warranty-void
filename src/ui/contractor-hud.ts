@@ -1,5 +1,6 @@
 import type { ActiveVoiceTransmission } from '../audio/archive-audio.ts';
 import type { CutsceneFrameOutput } from '../render/cutscene-director.ts';
+import { REMIX } from '../remix.config.ts';
 import type { InteractPrompt, WarrantyVoidSim } from '../sim/game-sim.ts';
 import type { MonsterKind, WeaponId } from '../sim/types.ts';
 import { EVIDENCE_TAPE_META, type VoiceLineId } from '../story/story-script.ts';
@@ -7,23 +8,23 @@ import { EVIDENCE_TAPE_META, type VoiceLineId } from '../story/story-script.ts';
 const WEAPON_META: Record<WeaponId, { slot: string; name: string; tag: string }> = {
   flag_pistol: {
     slot: '1',
-    name: 'FLAG PISTOL MK-IV',
-    tag: 'Model 01 — Clicks loud. Pops red "BANG!" cloth. Bait the blind; never brute-force.',
+    name: REMIX.weapons.flagPistolName,
+    tag: REMIX.weapons.flagPistolText,
   },
   confetti_shotgun: {
     slot: '2',
-    name: 'CONFETTI SHOTGUN',
-    tag: 'Model 02 — 12-ga party deterrence. Steals her focus. Sweep-up billed to contractor.',
+    name: REMIX.weapons.confettiName,
+    tag: REMIX.weapons.confettiText,
   },
   rubber_chicken: {
     slot: '3',
-    name: 'TACTICAL CHICKEN',
-    tag: 'Model 03 — Throw to bounce & squawk down halls. Buys 10s of life. [E] to retrieve.',
+    name: REMIX.weapons.chickenName,
+    tag: REMIX.weapons.chickenText,
   },
   dud_grenade: {
     slot: '4',
-    name: 'SURPLUS DUD GRENADE',
-    tag: 'Model 04 — Does nothing... then blasts 35–48s later. Do not forget where you left it.',
+    name: REMIX.weapons.grenadeName,
+    tag: REMIX.weapons.grenadeText,
   },
 };
 
@@ -111,7 +112,7 @@ export class ContractorHud {
         <div class="wv-ticket">
           <div class="wv-ticket-header">
             <span>CONTRACTOR #409 // ARCHIVE</span>
-            <span id="wv-shift-tag">THE LIBRARIAN</span>
+            <span id="wv-shift-tag">${REMIX.librarian.hudName}</span>
           </div>
           <div class="wv-fuse-row">
             <span class="wv-fuse-label" id="wv-fuse-text">FUSES 0 / 5</span>
@@ -175,7 +176,7 @@ export class ContractorHud {
             <div class="wv-slot" data-w="dud_grenade">4 DUD</div>
           </div>
           <div class="wv-weapon-name">
-            <span id="wv-wname">FLAG PISTOL MK-IV</span>
+            <span id="wv-wname">${REMIX.weapons.flagPistolName}</span>
             <span id="wv-wextra">READY</span>
           </div>
           <div class="wv-weapon-tag" id="wv-wtag"></div>
@@ -223,7 +224,7 @@ export class ContractorHud {
             <div class="wv-stamp" style="margin-bottom:0">DIRECTOR'S CUT · VOICED EDITION</div>
             <button class="wv-toggle-chip on" id="wv-intro-toggle" type="button">CINEMATIC INTRO: ON</button>
           </div>
-          <div class="wv-title">WARRANTY VOID</div>
+          <div class="wv-title">${REMIX.title}</div>
           <div class="wv-subtitle">
             Midnight shift at the Grand Municipal Archive. Slot <b>5 ceramic fuses</b> into the South Breaker Panel,
             uncover <b>4 Archivist Evidence Tapes</b>, and survive with a kit of defective gear. <i>Read the fine print.</i>
@@ -231,12 +232,12 @@ export class ContractorHud {
 
           <div class="wv-shift-grid">
             <button class="wv-shift-btn selected" id="wv-shift-lib" type="button">
-              <div class="wv-shift-name">CHAPTER I: THE LIBRARIAN</div>
-              <div class="wv-shift-desc">Blind archive phantom who hunts sound, stalks corners, and freezes for confetti or hold music.</div>
+              <div class="wv-shift-name">${REMIX.librarian.chapterName}</div>
+              <div class="wv-shift-desc">${REMIX.librarian.chapterText}</div>
             </button>
             <button class="wv-shift-btn" id="wv-shift-gary" type="button">
-              <div class="wv-shift-name">CHAPTER II: GARY (404)</div>
-              <div class="wv-shift-desc">Former contractor who vanishes when you look away or blink, relocating into your blind spots.</div>
+              <div class="wv-shift-name">${REMIX.gary.chapterName}</div>
+              <div class="wv-shift-desc">${REMIX.gary.chapterText}</div>
             </button>
           </div>
 
@@ -473,7 +474,7 @@ export class ContractorHud {
     const pipsKey = `${inst}:${held}:${cards}:${sim.shutterOpen ? 1 : 0}:${sim.stats.score}:${sim.monsterKind}`;
     if (pipsKey !== this.lastPipsKey) {
       this.lastPipsKey = pipsKey;
-      this.shiftLabelEl.textContent = sim.monsterKind === 'librarian' ? 'THE LIBRARIAN' : 'GARY (404)';
+      this.shiftLabelEl.textContent = REMIX[sim.monsterKind].hudName;
       this.fuseTextEl.textContent = held > 0 ? `FUSES ${inst}/5 (+${held} HELD)` : `FUSES ${inst} / 5`;
       this.scoreTextEl.textContent = `${sim.stats.score.toLocaleString()} PTS`;
       const tapeEl = this.root.querySelector('#wv-tape-count');
@@ -561,7 +562,7 @@ export class ContractorHud {
     let noiseCls = '';
     if (recentMaxRadius >= 12.5 || (sim.player.sprinting && sim.player.speed > 1.2)) {
       noiseLevel = 5;
-      noiseText = 'LOUD! (SHE HEARS)';
+      noiseText = REMIX.loudText;
       noiseCls = 'loud';
     } else if (recentMaxRadius >= 5.0 || (!sim.player.crouching && sim.player.speed > 0.6)) {
       noiseLevel = 3;
@@ -649,7 +650,7 @@ export class ContractorHud {
             <i>Tip: Broken tools are distractions, not weapons — use confetti, rubber chicken, and the reception hold-music phone!</i>
           </div>
           <table class="wv-report-table">
-            <tr><td>Assigned Hazard</td><td>${sim.monsterKind === 'librarian' ? 'Eleanor (The Librarian)' : 'Gary (Contractor 404)'}</td></tr>
+            <tr><td>Assigned Hazard</td><td>${REMIX[sim.monsterKind].reportName}</td></tr>
             <tr><td>Fuses Installed</td><td>${sim.stats.fusesInstalled} / 5 (${sim.stats.fusesCollected} found)</td></tr>
             <tr><td>Evidence Tapes Recovered</td><td>${sim.stats.cardsCollected} / 4</td></tr>
             <tr><td>Successful Decoys</td><td>${sim.stats.successfulDecoys}</td></tr>
@@ -684,7 +685,7 @@ export class ContractorHud {
             ${unlockedLessons ? `<div class="wv-lesson-list">${unlockedLessons}</div>` : ''}
           </div>
           <table class="wv-report-table">
-            <tr><td>Containment Target</td><td>${sim.monsterKind === 'librarian' ? 'Eleanor (The Librarian)' : 'Gary (Contractor 404)'}</td></tr>
+            <tr><td>Containment Target</td><td>${REMIX[sim.monsterKind].reportName}</td></tr>
             <tr><td>Fuses Installed</td><td>5 / 5</td></tr>
             <tr><td>Evidence Tapes Recovered</td><td>${sim.stats.cardsCollected} / 4</td></tr>
             <tr><td>Successful Decoy Lures</td><td>${sim.stats.successfulDecoys}</td></tr>
@@ -694,7 +695,7 @@ export class ContractorHud {
           </table>
           <div class="wv-btn-row">
             <button class="wv-primary-btn" id="wv-retry-btn" type="button" style="background:#166e39;border-color:#0b3b1e;box-shadow:0 4px 0 #0b3b1e">PLAY AGAIN [R]</button>
-            <button class="wv-secondary-btn" id="wv-end-title-btn" type="button">TRY CHAPTER ${sim.monsterKind === 'librarian' ? 'II (GARY)' : 'I (LIBRARIAN)'}</button>
+            <button class="wv-secondary-btn" id="wv-end-title-btn" type="button">TRY CHAPTER ${sim.monsterKind === 'librarian' ? `II (${REMIX.gary.shortName})` : `I (${REMIX.librarian.shortName})`}</button>
           </div>
         </div>
       `;

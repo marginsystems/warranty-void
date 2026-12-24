@@ -67,6 +67,10 @@ None of your weapons can kill the monster — **every defect is a tactical tool*
 - Deterministic 2D `NavGrid` A* pathfinding + line-of-sight string-pulling (`src/sim/nav.ts`) and 3D swept rigid-body projectile bouncing (`src/sim/physics.ts`).
 - **Hybrid ElevenLabs Voice + Horror + Slapstick Audio Engine (`src/audio/archive-audio.ts`):** **51 bespoke ElevenLabs MP3 assets** (`34` horror/ambient/cinematic SFX including midnight rain storm, walkie-talkie squelch, dictaphone tape clicks, and shutter breach klaxon + `17` full ElevenLabs voiceover lines for Mara and Archivist Vance) with real-time radio/tape DSP filtering, automatic ambient ducking, live HUD waveform analyzer, dark archive stereo reverb bus, and procedural broken-weapon foley.
 
+## Remix it
+
+Make your own version: tell your AI agent "remix this game, but make the monsters cats". [REMIX.md](REMIX.md) shows it how the game is built and where the fun parts are, `src/remix.config.ts` holds the speeds, names and colors, and [the remix page](https://openwebarcade.com/games/warranty-void/remix) shows how to publish the result.
+
 ## Development
 
 ```bash

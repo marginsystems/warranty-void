@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REMIX } from '../remix.config.ts';
 import type { PlayerSimState } from '../sim/game-sim.ts';
 import type { WeaponId } from '../sim/types.ts';
 import { applyArchiveDynamicBounce } from './archive-bounce.ts';
@@ -55,7 +56,7 @@ export class FirstPersonViewmodels {
   private lastEquipped: WeaponId = 'flag_pistol';
   private equipAnim = 0;
   private crouchBlend = 0;
-  private readonly colorHealthy = new THREE.Color(0xffe7be);
+  private readonly colorHealthy = new THREE.Color(REMIX.look.flashlightColor);
   private readonly colorBrownout = new THREE.Color(0xff9c4a);
 
   constructor(camera: THREE.PerspectiveCamera, scene: THREE.Scene, lowPowerSoftwareGl = false) {
@@ -319,12 +320,12 @@ export class FirstPersonViewmodels {
     goboTex.colorSpace = THREE.SRGBColorSpace;
 
     // Tight, claustrophobic high-contrast soft-shadow horror SpotLight! (1024px PCFSoft boots fast even on software WebGL!)
-    this.spotLight = new THREE.SpotLight(0xffe7be, 31.0, 23.0, Math.PI * 0.215, 0.56, 1.55);
+    this.spotLight = new THREE.SpotLight(REMIX.look.flashlightColor, REMIX.look.flashlightPower, REMIX.look.flashlightReach, Math.PI * 0.215, 0.56, 1.55);
     this.spotLight.map = goboTex;
     this.spotLight.castShadow = true;
     this.spotLight.shadow.mapSize.set(1024, 1024);
     this.spotLight.shadow.camera.near = 0.25;
-    this.spotLight.shadow.camera.far = 23.0;
+    this.spotLight.shadow.camera.far = REMIX.look.flashlightReach;
     this.spotLight.shadow.bias = -0.0004;
     this.spotLight.shadow.normalBias = 0.018;
     this.spotLight.shadow.radius = 2.6;
@@ -773,7 +774,7 @@ export class FirstPersonViewmodels {
     const tremX = Math.sin(time * 41.0) * tremor;
     const tremY = Math.cos(time * 37.0) * tremor;
 
-    const moveFactor = Math.min(1, player.speed / 3.85);
+    const moveFactor = Math.min(1, player.speed / REMIX.player.walkSpeed);
     const bobX = Math.cos(player.bobPhase * 0.5) * 0.015 * moveFactor;
     const bobY = Math.abs(Math.sin(player.bobPhase)) * 0.018 * moveFactor;
 
@@ -802,7 +803,7 @@ export class FirstPersonViewmodels {
 
     // Trembling spotlight target makes the horror beam visibly shake in your hands when terrified!
     this.spotTarget.position.set(tremX * 14.0, -0.02 + tremY * 14.0, -6.0);
-    this.spotLight.intensity = 31.0 * flPower;
+    this.spotLight.intensity = REMIX.look.flashlightPower * flPower;
     this.fillLight.intensity = 0.26 * flPower;
     this.beamCone.visible = visible && flPower > 0.05;
     this.beamMat.uniforms.uOpacity.value = (0.115 + danger * 0.03) * flPower;

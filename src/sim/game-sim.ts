@@ -1,6 +1,7 @@
 import { buildColliders, hasLineOfSight, LAYOUT, resolveCircleCollisions } from './layout.ts';
 import { NavGrid } from './nav.ts';
 import { stepProjectile } from './physics.ts';
+import { REMIX } from '../remix.config.ts';
 import { EVIDENCE_TAPE_META } from '../story/story-script.ts';
 import type {
   AABB2D,
@@ -77,17 +78,17 @@ const GARY_POSES: readonly GaryPose[] = [
 ];
 
 export const NOISE_RADII: Record<NoiseKind, { radius: number; priority: number }> = {
-  footstep: { radius: 5.5, priority: 1 },
-  sprint: { radius: 13.0, priority: 2 },
-  flashlight_smack: { radius: 14.0, priority: 3 },
-  flag_pistol: { radius: 16.0, priority: 3 },
-  confetti_shotgun: { radius: 18.0, priority: 4 },
-  chicken_bounce: { radius: 15.0, priority: 4 },
-  hold_music: { radius: 22.0, priority: 5 },
+  footstep: { radius: REMIX.noise.walk, priority: 1 },
+  sprint: { radius: REMIX.noise.sprint, priority: 2 },
+  flashlight_smack: { radius: REMIX.noise.flashlightSmack, priority: 3 },
+  flag_pistol: { radius: REMIX.noise.flagPistol, priority: 3 },
+  confetti_shotgun: { radius: REMIX.noise.confetti, priority: 4 },
+  chicken_bounce: { radius: REMIX.noise.chickenBounce, priority: 4 },
+  hold_music: { radius: REMIX.noise.holdMusic, priority: 5 },
   grenade_clink: { radius: 7.5, priority: 2 },
-  grenade_blast: { radius: 26.0, priority: 5 },
-  involuntary_scream: { radius: 17.5, priority: 4 },
-  fuse_install: { radius: 9.0, priority: 2 },
+  grenade_blast: { radius: REMIX.noise.grenadeBlast, priority: 5 },
+  involuntary_scream: { radius: REMIX.noise.scream, priority: 4 },
+  fuse_install: { radius: REMIX.noise.fuseInstall, priority: 2 },
 };
 
 export class WarrantyVoidSim {
@@ -191,8 +192,8 @@ export class WarrantyVoidSim {
       bobPhase: 0,
       radius: 0.38,
       flashlightOn: true,
-      flashlightBattery: 28.0,
-      flashlightMaxBattery: 28.0,
+      flashlightBattery: REMIX.player.flashlightSeconds,
+      flashlightMaxBattery: REMIX.player.flashlightSeconds,
       flashlightFlicker: 1.0,
       smackAnim: 0,
       smackCooldown: 0,
@@ -201,7 +202,7 @@ export class WarrantyVoidSim {
       weaponAnim: 0,
       weaponCooldown: 0,
       hasChicken: true,
-      grenadeAmmo: 2,
+      grenadeAmmo: REMIX.player.grenades,
       fusesHeld: 0,
       composure: 1.0,
       blinkTimer: 0,
@@ -230,7 +231,7 @@ export class WarrantyVoidSim {
       observedByPlayer: false,
       wasObservedLastFrame: false,
       politeExcuseTimer: 0,
-      catchDist: 1.12,
+      catchDist: REMIX.monster.catchDistance,
       lurkPauseTimer: 0,
       twitchImpulse: 0,
       twitchSign: 1,
@@ -338,7 +339,7 @@ export class WarrantyVoidSim {
 
     if (p.equippedWeapon === 'confetti_shotgun') {
       p.weaponAnim = 1.0;
-      p.weaponCooldown = 2.1;
+      p.weaponCooldown = REMIX.weapons.confettiReload;
       this.stats.weaponsFired++;
       this.stats.lastActionCause = 'Trusted the Confetti Shotgun';
 
@@ -350,7 +351,7 @@ export class WarrantyVoidSim {
         id: this.nextId++,
         x: resolved.x,
         z: resolved.z,
-        expiresAt: this.time + 15.0,
+        expiresAt: this.time + REMIX.weapons.confettiSeconds,
       });
 
       this.emitNoise(resolved.x, resolved.z, 'confetti_shotgun', events);
@@ -374,9 +375,9 @@ export class WarrantyVoidSim {
         x: p.x + dirX * 0.55,
         y: Math.max(0.6, p.y - 0.14),
         z: p.z + dirZ * 0.55,
-        vx: dirX * 11.2,
+        vx: dirX * REMIX.weapons.chickenThrowSpeed,
         vy: dirY * 8.0 + 3.2,
-        vz: dirZ * 11.2,
+        vz: dirZ * REMIX.weapons.chickenThrowSpeed,
         rx: 0,
         ry: p.yaw,
         rz: 0,
@@ -406,7 +407,8 @@ export class WarrantyVoidSim {
       this.stats.lastActionCause = 'Waited Around for a Surplus Dud Grenade';
 
       // Random 35..48s delayed detonation!
-      const fuseDelay = 35.0 + this.rand() * 13.0;
+      const { grenadeMinSeconds, grenadeMaxSeconds } = REMIX.weapons;
+      const fuseDelay = grenadeMinSeconds + this.rand() * (grenadeMaxSeconds - grenadeMinSeconds);
       const body: ProjectileBody = {
         id: this.nextId++,
         kind: 'dud_grenade',
@@ -589,7 +591,7 @@ export class WarrantyVoidSim {
     }
 
     if (prompt.kind === 'phone' && this.phoneActiveTimer <= 0 && this.phoneCooldown <= 0) {
-      this.phoneActiveTimer = 14.0;
+      this.phoneActiveTimer = REMIX.weapons.phoneSeconds;
       this.phonePulseTimer = 0.0;
       this.phoneDecoyAwarded = false;
       this.stats.lastActionCause = 'Got Put On Hold With Contractor Support';
@@ -660,7 +662,7 @@ export class WarrantyVoidSim {
     } else {
       this.lightningIntensity = 0;
       if (this.lightningCooldown <= 0) {
-        this.lightningCooldown = 26.0 + this.rand() * 20.0;
+        this.lightningCooldown = REMIX.scares.lightningPause + this.rand() * 20.0;
         this.lightningPhase = 0.72;
         events.push({ type: 'lightning_flash', x: 0, z: -8.0 });
       }
@@ -679,7 +681,7 @@ export class WarrantyVoidSim {
 
     // 3. Psychological Hallway Fakeouts when player is exploring quietly and real monster is > 7.2m away!
     if (this.fakeoutCooldown <= 0 && dist > 7.2 && this.monster.stunTimer <= 0) {
-      this.fakeoutCooldown = 16.0 + this.rand() * 11.0;
+      this.fakeoutCooldown = REMIX.scares.fakeoutPause + this.rand() * 11.0;
       const p = this.player;
       const fx = -Math.sin(p.yaw);
       const fz = -Math.cos(p.yaw);
@@ -729,9 +731,9 @@ export class WarrantyVoidSim {
 
   /** Triggers a supernatural electrical blackout killing archive lamps for 5s and flickering the flashlight! */
   triggerBlackoutSurge(events: SimEvent[]): void {
-    this.blackoutTimer = 5.0;
+    this.blackoutTimer = REMIX.scares.blackoutSeconds;
     this.flashlightSurgeTimer = 0.85;
-    this.blackoutCooldown = 26.0 + this.rand() * 14.0;
+    this.blackoutCooldown = REMIX.scares.blackoutPause + this.rand() * 14.0;
     events.push({ type: 'blackout_surge', x: this.monster.x, z: this.monster.z });
   }
 
@@ -765,7 +767,7 @@ export class WarrantyVoidSim {
     let moveZ = fwdZ * input.forward + rightZ * input.right;
     const mag = Math.hypot(moveX, moveZ);
 
-    const maxSpeed = p.crouching ? 2.15 : p.sprinting ? 6.15 : 3.85;
+    const maxSpeed = p.crouching ? REMIX.player.tiptoeSpeed : p.sprinting ? REMIX.player.sprintSpeed : REMIX.player.walkSpeed;
     if (mag > 1e-4) {
       moveX /= mag;
       moveZ /= mag;
@@ -825,7 +827,7 @@ export class WarrantyVoidSim {
       }
       if (this.phoneActiveTimer <= 0) {
         this.phoneActiveTimer = 0;
-        this.phoneCooldown = 16.0;
+        this.phoneCooldown = REMIX.weapons.phonePause;
         events.push({ type: 'phone_end' });
       }
     } else if (this.phoneCooldown > 0) {
@@ -865,7 +867,7 @@ export class WarrantyVoidSim {
           // Stun monster if within 6.5m!
           const dm = Math.hypot(this.monster.x - pr.x, this.monster.z - pr.z);
           if (dm <= 6.8) {
-            this.monster.stunTimer = 12.0;
+            this.monster.stunTimer = REMIX.weapons.grenadeStunSeconds;
             this.monster.librarianState = 'STUNNED';
             this.monster.garyState = 'STUNNED';
             this.stats.score += 400;
@@ -875,7 +877,7 @@ export class WarrantyVoidSim {
 
           // Check if player forgot where it rolled!!
           const dp = Math.hypot(this.player.x - pr.x, this.player.z - pr.z);
-          if (dp <= 4.6) {
+          if (dp <= REMIX.weapons.grenadeDeadlyDistance) {
             this.killPlayer('Forgotten Dud Grenade', events, false);
           }
         }
@@ -933,7 +935,7 @@ export class WarrantyVoidSim {
       // Iconic Librarian behavior: head snaps violently with a bone crack, raises bony finger & SHUSHES!
       if (m.librarianState === 'PATROL' || (m.librarianState === 'INVESTIGATE_SPRINT' && noise.priority >= 3)) {
         m.librarianState = 'SHUSH';
-        m.stateTimer = 0.92;
+        m.stateTimer = REMIX.librarian.shushSeconds;
         m.shushProgress = 0;
         m.lurkPauseTimer = 0;
         m.twitchImpulse = 1.0;
@@ -1092,7 +1094,7 @@ export class WarrantyVoidSim {
     }
 
     // Close-range predatory detection / chase
-    const closeSight = distToPlayer < 4.2 && hasLineOfSight(m.x, m.z, p.x, p.z, this.colliders);
+    const closeSight = distToPlayer < REMIX.librarian.sightDistance && hasLineOfSight(m.x, m.z, p.x, p.z, this.colliders);
     if (m.librarianState !== 'DISTRACTED' && m.librarianState !== 'SHUSH' && closeSight) {
       if (m.librarianState !== 'CHASE') {
         m.twitchImpulse = 1.0;
@@ -1135,7 +1137,7 @@ export class WarrantyVoidSim {
           m.librarianState = 'DISTRACTED';
           m.distractKind = 'confetti';
           m.distractPos = { x: cz.x, z: cz.z };
-          m.stateTimer = 6.2;
+          m.stateTimer = REMIX.weapons.confettiHoldSeconds;
           this.stats.score += 150;
           this.stats.successfulDecoys++;
           events.push({ type: 'decoy_bonus', points: 150, label: 'CONFETTI BAIT +150' });
@@ -1147,10 +1149,10 @@ export class WarrantyVoidSim {
     if (m.librarianState === 'SHUSH') {
       m.speed = 0;
       m.stateTimer -= dt;
-      m.shushProgress = Math.min(1, 1 - m.stateTimer / 0.92);
+      m.shushProgress = Math.min(1, 1 - m.stateTimer / REMIX.librarian.shushSeconds);
       if (m.stateTimer <= 0) {
         m.librarianState = 'INVESTIGATE_SPRINT';
-        m.stateTimer = 8.5;
+        m.stateTimer = REMIX.librarian.searchSeconds;
         m.shushProgress = 0;
       }
       return;
@@ -1230,13 +1232,13 @@ export class WarrantyVoidSim {
         }
         // Unnatural asymmetric jerky limp-surge cadence (NOT smooth robotic sliding!)
         const surge = 0.62 + 0.58 * Math.pow(Math.abs(Math.sin(this.time * 2.9)), 1.6);
-        this.advanceMonsterAlongPath(2.45 * surge, dt);
+        this.advanceMonsterAlongPath(REMIX.librarian.patrolSpeed * surge, dt);
       }
     } else if (m.librarianState === 'INVESTIGATE_SPRINT') {
       isSprinting = true;
       m.stateTimer -= dt;
       const surge = 0.85 + 0.25 * Math.abs(Math.sin(this.time * 7.5));
-      const reached = this.advanceMonsterAlongPath(5.15 * surge, dt);
+      const reached = this.advanceMonsterAlongPath(REMIX.librarian.searchSpeed * surge, dt);
       if (reached || m.stateTimer <= 0) {
         m.librarianState = 'PATROL';
         m.lurkPauseTimer = 1.2;
@@ -1245,7 +1247,7 @@ export class WarrantyVoidSim {
     } else if (m.librarianState === 'CHASE') {
       isSprinting = true;
       const surge = 0.88 + 0.24 * Math.abs(Math.sin(this.time * 8.5));
-      const reached = this.advanceMonsterAlongPath(5.55 * surge, dt);
+      const reached = this.advanceMonsterAlongPath(REMIX.librarian.chaseSpeed * surge, dt);
       if (!closeSight && (reached || distToPlayer > 8.5)) {
         m.librarianState = 'PATROL';
         m.path = [];
@@ -1364,7 +1366,7 @@ export class WarrantyVoidSim {
       const drainRate = dist < 5.0 ? 0.36 : 0.24;
       p.composure = Math.max(0, p.composure - dt * drainRate);
       if (p.composure <= 0) {
-        p.blinkTimer = 0.52;
+        p.blinkTimer = REMIX.gary.blinkSeconds;
         p.composure = 1.0;
         this.stats.lastActionCause = 'Blinked While Gary Was Standing Behind You';
         events.push({ type: 'player_blink' });
@@ -1381,7 +1383,7 @@ export class WarrantyVoidSim {
         this.phoneActiveTimer <= 0 &&
         distBefore > 2.25
       ) {
-        const vanishChance = p.blinkTimer > 0 ? 0.72 : 0.62;
+        const vanishChance = p.blinkTimer > 0 ? 0.72 : REMIX.gary.vanishChance;
         if (this.rand() < vanishChance) {
           m.relocateCooldown = 5.5 + this.rand() * 3.5;
           m.flankSign = this.rand() < 0.5 ? -1 : 1;
@@ -1462,7 +1464,7 @@ export class WarrantyVoidSim {
 
       const prevX = m.x;
       const prevZ = m.z;
-      const stalkSpeed = p.blinkTimer > 0 ? 5.8 : 4.9;
+      const stalkSpeed = p.blinkTimer > 0 ? REMIX.gary.blinkSpeed : REMIX.gary.stalkSpeed;
       this.advanceMonsterAlongPath(stalkSpeed, dt);
 
       // Subtle, restrained skeletal scraping / bone shift audio (spaced cleanly, ZERO loud footstep spam!)

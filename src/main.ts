@@ -14,6 +14,7 @@ import { buildArchiveBounceScene } from './render/archive-bounce-scene.ts';
 import { applyCyclesLightmapsToArchive, loadCyclesLightMaps } from './render/lightmap-material.ts';
 import { MonsterVisualRig } from './render/monster-rig.ts';
 import { createHorrorPostPipeline } from './render/post-pipeline.ts';
+import { REMIX } from './remix.config.ts';
 import { FirstPersonViewmodels } from './render/viewmodels.ts';
 import { WorldDynamicObjects } from './render/world-objects.ts';
 import { WarrantyVoidSim } from './sim/game-sim.ts';
@@ -101,7 +102,7 @@ async function boot(): Promise<void> {
   // 2. Oppressive Claustrophobic Horror Scene & Fog (corridors swallow into pitch-black abyss beyond ~10m!)
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x020408);
-  scene.fog = new THREE.FogExp2(0x030509, 0.102);
+  scene.fog = new THREE.FogExp2(REMIX.look.fogColor, REMIX.look.fogDensity);
 
   const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.06, 48);
   camera.rotation.order = 'YXZ';
@@ -204,9 +205,7 @@ async function boot(): Promise<void> {
     } else {
       requestLock();
       hud.showCaption(
-        kind === 'librarian'
-          ? 'DISPATCH: 5 fuses to power the exit shutter. First fuse is on the Foyer console to your left.'
-          : 'DISPATCH: 5 fuses to power the exit shutter. Do not take your eyes off Gary.',
+        REMIX[kind].startText,
         4.2,
       );
     }
@@ -338,7 +337,7 @@ async function boot(): Promise<void> {
           worldObjects.spawnSoundRing(mx, mz, 0xcc2418, 3.6);
           const zone = getArchiveZoneName(mx, mz);
           const prox = r.dist > 8.5 ? 'DISTANT' : 'CLOSE';
-          hud.showCaption(`[${prox} "SHHHHHHH..." — ${zone}]`, 2.0);
+          hud.showCaption(`[${prox} "${REMIX.librarian.noiseText}" — ${zone}]`, 2.0);
           break;
         }
         case 'gary_freeze': {
@@ -756,7 +755,7 @@ async function boot(): Promise<void> {
         sim.stats.fusesInstalled = 2;
         sim.stats.score = 650;
         hud.showBonusToast('CONFETTI BAIT +150', 5.0);
-        hud.showCaption('[CLOSE "SHHHHHHH..." — READING HALL]', 5.0);
+        hud.showCaption(`[CLOSE "${REMIX.librarian.noiseText}" — READING HALL]`, 5.0);
       } else if (preset === 'gary_jazz') {
         startShift('gary');
         sim.player.x = 0.0;
@@ -1095,7 +1094,7 @@ async function boot(): Promise<void> {
             ? csOut.exposureOverride
             : sim.mode === 'title'
               ? 1.32
-              : 1.12,
+              : REMIX.look.brightness,
     });
     if (swGl2) {
       swFence = swGl2.fenceSync(swGl2.SYNC_GPU_COMMANDS_COMPLETE, 0);

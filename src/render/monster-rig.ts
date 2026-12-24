@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GaryPose, MonsterKind, MonsterSimState } from '../sim/types.ts';
+import { REMIX } from '../remix.config.ts';
 import { applyArchiveDynamicBounce } from './archive-bounce.ts';
 import { createGaryNameTagTexture } from './pbr-textures.ts';
 
@@ -41,19 +42,19 @@ export function patchHorrorSculptMaterial(
   lowPowerSoftwareGl = false,
 ): void {
   if (variant === 'gary_bone') {
-    mat.color.setHex(0x887f6e);
+    mat.color.setHex(REMIX.gary.boneColor);
     mat.roughness = 0.88;
     mat.metalness = 0.03;
   } else if (variant === 'lib_cloth') {
-    mat.color.setHex(0x0f1014);
+    mat.color.setHex(REMIX.librarian.dressColor);
     mat.roughness = 0.94;
     mat.metalness = 0.03;
   } else if (variant === 'lib_skin') {
-    mat.color.setHex(0x908875);
+    mat.color.setHex(REMIX.librarian.skinColor);
     mat.roughness = 0.82;
     mat.metalness = 0.03;
   } else if (variant === 'blindfold') {
-    mat.color.setHex(0x7c7058);
+    mat.color.setHex(REMIX.librarian.blindfoldColor);
     mat.roughness = 0.92;
     mat.metalness = 0.02;
   }
@@ -440,7 +441,7 @@ export class MonsterVisualRig {
           state.librarianState === 'CHASE' ||
           state.librarianState === 'INVESTIGATE_SPRINT';
         const eyePulse = 0.85 + 0.15 * Math.sin(time * (enraged ? 24.0 : 4.2));
-        this.libEyeMat.emissive.setHex(enraged ? 0xff4632 : 0xc4d0b0);
+        this.libEyeMat.emissive.setHex(enraged ? REMIX.librarian.angryEyeColor : REMIX.librarian.calmEyeColor);
         this.libEyeMat.emissiveIntensity = (jumpscareProgress > 0 ? 4.8 : enraged ? 3.2 : 1.15) * eyePulse;
       }
       this.animateLibrarian(state, time, dt, jumpscareProgress);
@@ -448,7 +449,7 @@ export class MonsterVisualRig {
       if (this.garyEyeMat) {
         const fierce = jumpscareProgress > 0 || state.garyState === 'STALK';
         const eyePulse = 0.85 + 0.15 * Math.sin(time * (fierce ? 22.0 : 3.5));
-        this.garyEyeMat.emissive.setHex(jumpscareProgress > 0 ? 0xff4030 : state.observedByPlayer ? 0xdde8e0 : 0x8ea89c);
+        this.garyEyeMat.emissive.setHex(jumpscareProgress > 0 ? 0xff4030 : state.observedByPlayer ? REMIX.gary.eyeColor : 0x8ea89c);
         this.garyEyeMat.emissiveIntensity = (jumpscareProgress > 0 ? 4.8 : state.observedByPlayer ? 2.4 : 1.1) * eyePulse;
       }
       this.animateGary(state, time, dt, jumpscareProgress);

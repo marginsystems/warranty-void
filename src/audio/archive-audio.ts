@@ -9,6 +9,7 @@
  */
 
 import { getSubtitleAtTime, VOICE_LINES, type VoiceChannel, type VoiceLineId, type VoiceLineSpec } from '../story/story-script.ts';
+import { REMIX } from '../remix.config.ts';
 
 export interface ActiveVoiceTransmission {
   id: VoiceLineId;
@@ -229,7 +230,7 @@ export class ArchiveAudioEngine {
     comp.connect(ctx.destination);
 
     const master = ctx.createGain();
-    master.gain.value = this.muted ? 0 : 0.85;
+    master.gain.value = this.muted ? 0 : REMIX.volume;
     master.connect(comp);
     this.masterGain = master;
 
@@ -369,7 +370,7 @@ export class ArchiveAudioEngine {
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.85, this.ctx.currentTime, 0.03);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : REMIX.volume, this.ctx.currentTime, 0.03);
     }
   }
 
