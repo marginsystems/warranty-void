@@ -200,7 +200,7 @@ export function buildCat(kind: MonsterKind): THREE.Group {
 - **Paths stay relative** (`./models/...`, never `/models/...`): the game runs from a subfolder. No requests to other servers, so no fonts, scripts or pictures from a CDN.
 - **No camera and no multiplayer server** in a remix. This game uses neither.
 - **Phones**: the game needs a keyboard and a mouse and has no touch controls. Say so in your listing, or add them in `src/main.ts` next to `keys`, `yaw` and `pitch`.
-- **No storage** on the arcade: if you save something, wrap `localStorage` in `try`.
+- **Saves work** on the arcade: it keeps `localStorage` for each game and player. This game saves nothing; if you add something, wrap it in `try`.
 - **Looks unused, is needed**: `public/draco/` (unpacks the models), `public/archive_manifest.json`, `src/three-kit/bounce-light/worker.ts`, and `window.__WARRANTY_VOID__` in `src/main.ts` (test hooks). `blender/` and `scripts/` only made the original files. You never need them. `openwebarcade.json` and `cover.jpg` belong to the listing of the original: write your own title, text, name and source address there, and take your own picture, before you publish.
 
 ## Check your remix
