@@ -217,4 +217,4 @@ node ../openwebarcade.mjs check dist
 
 ## Credit
 
-`LICENSE` (MIT) and every copyright line stay as they are. `ASSETS.md` stays too: it names the makers of the models, among them the skeletons under CC BY 4.0, which must be credited wherever they are used. Leave it whole even if you removed a model. Add your own name next to them, not in their place.
+`LICENSE` (MIT) and every copyright line stay as they are. `ASSETS.md` stays too: it names the makers of the models, among them the skeletons under CC BY 4.0, which must be credited wherever they are used. Leave it whole even if you removed a model. Add your own name next to them, not in their place. Please also keep the "Built by Mergestorm" line on the title screen (`#wv-maker` in `src/ui/contractor-hud.ts`) and add your own name beside it; the license does not require this, it is a request.

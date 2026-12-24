@@ -1,5 +1,6 @@
 import type { ActiveVoiceTransmission } from '../audio/archive-audio.ts';
 import type { CutsceneFrameOutput } from '../render/cutscene-director.ts';
+import { openOnArcade } from '../game/owa-bridge.ts';
 import { REMIX } from '../remix.config.ts';
 import type { InteractPrompt, WarrantyVoidSim } from '../sim/game-sim.ts';
 import type { MonsterKind, WeaponId } from '../sim/types.ts';
@@ -250,6 +251,7 @@ export class ContractorHud {
             <button class="wv-primary-btn" id="play-btn" type="button" disabled>LOADING ARCHIVE...</button>
           </div>
         </div>
+        <a class="wv-maker" id="wv-maker" href="https://mergestorm.ai/?utm_source=warranty-void&amp;utm_medium=game&amp;utm_campaign=built-by" target="_blank" rel="noopener">Built by Mergestorm</a>
       </div>
 
       <!-- PAUSE & ARCHIVE STORY CODEX OVERLAY -->
@@ -344,6 +346,10 @@ export class ContractorHud {
       this.introToggleBtn.textContent = this.playIntroCutscene ? 'CINEMATIC INTRO: ON' : 'CINEMATIC INTRO: SKIP';
     });
     this.startBtn.addEventListener('click', () => this.cb.onStartShift(this.selectedShift, this.playIntroCutscene));
+    const maker = this.root.querySelector<HTMLAnchorElement>('#wv-maker');
+    maker?.addEventListener('click', (e) => {
+      if (openOnArcade(maker.href)) e.preventDefault();
+    });
     this.root.querySelector('#wv-skip-cutscene')!.addEventListener('click', () => this.cb.onSkipCutscene());
     this.root.querySelector('#wv-resume-btn')!.addEventListener('click', () => this.cb.onResume());
     this.root.querySelector('#wv-pause-restart')!.addEventListener('click', () => this.cb.onRestart());

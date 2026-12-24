@@ -365,6 +365,22 @@ canvas.wv-canvas {
   display: none;
 }
 
+/* The studio line, in the free strip under the title folder. */
+.wv-maker {
+  position: absolute;
+  left: 39px;
+  bottom: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: #d8c8a2;
+  text-decoration: none;
+  text-shadow: 0 0 2px #05080e, 0 0 6px #05080e, 0 0 12px #05080e;
+}
+
+.wv-maker:hover {
+  color: #fff5df;
+}
+
 .wv-folder {
   background: linear-gradient(180deg, #efe4c6 0%, #e1d0a8 100%);
   color: #1e1812;
