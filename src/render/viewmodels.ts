@@ -3,6 +3,7 @@ import { REMIX } from '../remix.config.ts';
 import type { PlayerSimState } from '../sim/game-sim.ts';
 import type { WeaponId } from '../sim/types.ts';
 import { applyArchiveDynamicBounce } from './archive-bounce.ts';
+import { DESKTOP_SHADOW_MAP_SIZE } from './mobile-tier.ts';
 import {
   createBluedSteelPbr,
   createDudGrenadePbr,
@@ -59,7 +60,12 @@ export class FirstPersonViewmodels {
   private readonly colorHealthy = new THREE.Color(REMIX.look.flashlightColor);
   private readonly colorBrownout = new THREE.Color(0xff9c4a);
 
-  constructor(camera: THREE.PerspectiveCamera, scene: THREE.Scene, lowPowerSoftwareGl = false) {
+  constructor(
+    camera: THREE.PerspectiveCamera,
+    scene: THREE.Scene,
+    lowPowerSoftwareGl = false,
+    shadowMapSize = DESKTOP_SHADOW_MAP_SIZE,
+  ) {
     camera.add(this.root);
     this.root.add(this.leftHand);
     this.root.add(this.rightHand);
@@ -319,11 +325,15 @@ export class FirstPersonViewmodels {
     const goboTex = new THREE.CanvasTexture(goboCanvas);
     goboTex.colorSpace = THREE.SRGBColorSpace;
 
-    // Tight, claustrophobic high-contrast soft-shadow horror SpotLight! (1024px PCFSoft boots fast even on software WebGL!)
+    // Tight, claustrophobic high-contrast soft-shadow horror SpotLight! (512px on phones, 1024px on desktop)
+    const safeShadowSize =
+      Number.isFinite(shadowMapSize) && shadowMapSize > 0
+        ? Math.floor(shadowMapSize)
+        : DESKTOP_SHADOW_MAP_SIZE;
     this.spotLight = new THREE.SpotLight(REMIX.look.flashlightColor, REMIX.look.flashlightPower, REMIX.look.flashlightReach, Math.PI * 0.215, 0.56, 1.55);
     this.spotLight.map = goboTex;
     this.spotLight.castShadow = true;
-    this.spotLight.shadow.mapSize.set(1024, 1024);
+    this.spotLight.shadow.mapSize.set(safeShadowSize, safeShadowSize);
     this.spotLight.shadow.camera.near = 0.25;
     this.spotLight.shadow.camera.far = REMIX.look.flashlightReach;
     this.spotLight.shadow.bias = -0.0004;

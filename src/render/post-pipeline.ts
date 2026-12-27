@@ -4,6 +4,10 @@ import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import {
+  getBloomResolution,
+  getTargetPixelRatio,
+} from './mobile-tier.ts';
 
 /**
  * Oppressive A24 / P.T. Horror AgX Finishing Pass:
@@ -177,6 +181,40 @@ class HorrorFilmPass extends Pass {
   }
 }
 
+export interface HorrorPostPipelineOptions {
+  isPhone?: boolean;
+  pixelRatio?: number;
+}
+
+type SmaaPassInternal = SMAAPass & {
+  _edgesRT?: THREE.WebGLRenderTarget;
+  _weightsRT?: THREE.WebGLRenderTarget;
+  edgesRT?: THREE.WebGLRenderTarget;
+  weightsRT?: THREE.WebGLRenderTarget;
+};
+
+/**
+ * Switches SMAAPass edge and blend-weight render targets to 8-bit UnsignedByteType
+ * on phones, cutting SMAA intermediate VRAM in half without removing antialiasing.
+ */
+export function applyPhoneSmaaRenderTargetType(smaaPass: SMAAPass): {
+  edgesRT: THREE.WebGLRenderTarget | null;
+  weightsRT: THREE.WebGLRenderTarget | null;
+} {
+  const internal = smaaPass as SmaaPassInternal;
+  const edgesRT = internal._edgesRT ?? internal.edgesRT ?? null;
+  const weightsRT = internal._weightsRT ?? internal.weightsRT ?? null;
+  if (edgesRT) {
+    edgesRT.texture.type = THREE.UnsignedByteType;
+    edgesRT.texture.needsUpdate = true;
+  }
+  if (weightsRT) {
+    weightsRT.texture.type = THREE.UnsignedByteType;
+    weightsRT.texture.needsUpdate = true;
+  }
+  return { edgesRT, weightsRT };
+}
+
 export interface HorrorPostPipeline {
   render: (params: {
     time: number;
@@ -190,6 +228,9 @@ export interface HorrorPostPipeline {
   }) => void;
   setSize: (width: number, height: number, pixelRatio: number) => void;
   dispose: () => void;
+  readonly composer: EffectComposer;
+  readonly bloomPass: UnrealBloomPass | null;
+  readonly smaaPass: SMAAPass | null;
 }
 
 export function createHorrorPostPipeline(
@@ -197,10 +238,33 @@ export function createHorrorPostPipeline(
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
   lowPowerSoftwareGl = false,
+  options: HorrorPostPipelineOptions = {},
 ): HorrorPostPipeline {
-  const pixelRatio = lowPowerSoftwareGl ? 0.5 : Math.min(window.devicePixelRatio || 1, 2);
-  const w = Math.max(2, Math.floor(window.innerWidth * pixelRatio));
-  const h = Math.max(2, Math.floor(window.innerHeight * pixelRatio));
+  const isPhone = Boolean(options.isPhone);
+  const fallbackDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  const rawPixelRatio =
+    options.pixelRatio !== undefined && Number.isFinite(options.pixelRatio) && options.pixelRatio > 0
+      ? options.pixelRatio
+      : fallbackDpr;
+  const pixelRatio = getTargetPixelRatio(rawPixelRatio, isPhone, lowPowerSoftwareGl);
+
+  const rendererSize = new THREE.Vector2();
+  renderer.getSize(rendererSize);
+  const cssW =
+    rendererSize.x > 0
+      ? rendererSize.x
+      : typeof window !== 'undefined' && window.innerWidth > 0
+        ? window.innerWidth
+        : 2;
+  const cssH =
+    rendererSize.y > 0
+      ? rendererSize.y
+      : typeof window !== 'undefined' && window.innerHeight > 0
+        ? window.innerHeight
+        : 2;
+
+  const w = Math.max(2, Math.floor(cssW * pixelRatio));
+  const h = Math.max(2, Math.floor(cssH * pixelRatio));
 
   const rt = new THREE.WebGLRenderTarget(w, h, {
     type: lowPowerSoftwareGl ? THREE.UnsignedByteType : THREE.HalfFloatType,
@@ -211,19 +275,32 @@ export function createHorrorPostPipeline(
 
   const composer = new EffectComposer(renderer, rt);
   composer.setPixelRatio(pixelRatio);
-  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(cssW, cssH);
 
   const renderPass = new RenderPass(scene, camera);
-  const bloomPass = lowPowerSoftwareGl ? null : new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.36, 1.65);
+  const bloomSize = getBloomResolution(cssW, cssH, pixelRatio, isPhone);
+  const bloomPass = lowPowerSoftwareGl
+    ? null
+    : new UnrealBloomPass(new THREE.Vector2(bloomSize.width, bloomSize.height), 0.16, 0.36, 1.65);
   const smaaPass = lowPowerSoftwareGl ? null : new SMAAPass();
+  if (smaaPass && isPhone) {
+    applyPhoneSmaaRenderTargetType(smaaPass);
+  }
   const filmPass = new HorrorFilmPass();
 
   composer.addPass(renderPass);
-  if (bloomPass) composer.addPass(bloomPass);
+  if (bloomPass) {
+    composer.addPass(bloomPass);
+    // EffectComposer.addPass() calls pass.setSize(fullW, fullH); re-apply tier bloom size immediately at boot.
+    bloomPass.setSize(bloomSize.width, bloomSize.height);
+  }
   if (smaaPass) composer.addPass(smaaPass);
   composer.addPass(filmPass);
 
   return {
+    composer,
+    bloomPass,
+    smaaPass,
     render({ time, danger, scare = 0, blink, flash, lightning = 0, crouch = 0, exposure = 1.08 }) {
       filmPass.material.uniforms.uTime.value = time;
       filmPass.material.uniforms.uDanger.value = danger;
@@ -236,14 +313,14 @@ export function createHorrorPostPipeline(
       composer.render();
     },
     setSize(width, height, pr) {
-      const effPr = lowPowerSoftwareGl ? 0.5 : pr;
-      const rw = Math.max(2, Math.floor(width * effPr));
-      const rh = Math.max(2, Math.floor(height * effPr));
+      const effPr = getTargetPixelRatio(pr, isPhone, lowPowerSoftwareGl);
+      const nextBloomSize = getBloomResolution(width, height, effPr, isPhone);
       composer.setPixelRatio(effPr);
       composer.setSize(width, height);
-      bloomPass?.setSize(rw, rh);
+      bloomPass?.setSize(nextBloomSize.width, nextBloomSize.height);
     },
     dispose() {
+      bloomPass?.materialHighPassFilter?.dispose();
       bloomPass?.dispose();
       smaaPass?.dispose();
       filmPass.dispose();

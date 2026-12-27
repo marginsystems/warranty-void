@@ -12,8 +12,18 @@ import {
 } from './render/archive-bounce.ts';
 import { buildArchiveBounceScene } from './render/archive-bounce-scene.ts';
 import { applyCyclesLightmapsToArchive, loadCyclesLightMaps } from './render/lightmap-material.ts';
+import {
+  detectIsPhone,
+  getShadowMapSize,
+  getTargetPixelRatio,
+} from './render/mobile-tier.ts';
 import { MonsterVisualRig } from './render/monster-rig.ts';
 import { createHorrorPostPipeline } from './render/post-pipeline.ts';
+import {
+  createRenderLoopController,
+  disposeRendererAndContext,
+  disposeSceneResources,
+} from './render/webgl-lifecycle.ts';
 import { REMIX } from './remix.config.ts';
 import { FirstPersonViewmodels } from './render/viewmodels.ts';
 import { WorldDynamicObjects } from './render/world-objects.ts';
@@ -88,9 +98,12 @@ async function boot(): Promise<void> {
   const dbgExt = gl.getExtension('WEBGL_debug_renderer_info');
   const glVendorStr = dbgExt ? String(gl.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
   const isSoftwareGl = /swiftshader|llvmpipe|software|mesa offscreen/i.test(glVendorStr);
-  const getTargetPixelRatio = () => (isSoftwareGl ? 0.5 : Math.min(window.devicePixelRatio || 1, 2));
+  const isPhone = detectIsPhone();
+  const computePixelRatio = () => getTargetPixelRatio(window.devicePixelRatio || 1, isPhone, isSoftwareGl);
+  const initialPixelRatio = computePixelRatio();
+  const shadowMapSize = getShadowMapSize(isPhone);
 
-  renderer.setPixelRatio(getTargetPixelRatio());
+  renderer.setPixelRatio(initialPixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -113,13 +126,99 @@ async function boot(): Promise<void> {
   scene.add(hemi);
 
   // 3. Core Subsystems
-  const post = createHorrorPostPipeline(renderer, scene, camera, isSoftwareGl);
-  const viewmodels = new FirstPersonViewmodels(camera, scene, isSoftwareGl);
+  const post = createHorrorPostPipeline(renderer, scene, camera, isSoftwareGl, {
+    isPhone,
+    pixelRatio: initialPixelRatio,
+  });
+  const viewmodels = new FirstPersonViewmodels(camera, scene, isSoftwareGl, shadowMapSize);
   const worldObjects = new WorldDynamicObjects(LAYOUT, isSoftwareGl);
   const monsterRig = new MonsterVisualRig(isSoftwareGl);
   scene.add(worldObjects.group);
   scene.add(monsterRig.group);
   let bounce: ArchiveBounceController | null = null;
+  let envRT: THREE.WebGLRenderTarget | null = null;
+  let lastNow = performance.now();
+  let lastSwRender = -1000;
+  const swGl2 =
+    isSoftwareGl && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? gl : null;
+  let swFence: WebGLSync | null = null;
+  let elapsedClock = 0;
+
+  let runFrame = (_now: number): void => {};
+  const onResize = (): void => {
+    if (lifecycle.isDisposed()) return;
+    const pr = computePixelRatio();
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(pr);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    post.setSize(window.innerWidth, window.innerHeight, pr);
+  };
+  const onVisibilityChange = (): void => {
+    lifecycle.handleVisibilityChange();
+  };
+  const onContextLost = (event: Event): void => {
+    lifecycle.handleContextLost(event);
+  };
+  const onContextRestored = (): void => {
+    lifecycle.handleContextRestored();
+  };
+  const onPageHide = (event: PageTransitionEvent): void => {
+    lifecycle.handlePageHide(event);
+  };
+  const onBeforeUnload = (): void => {
+    lifecycle.disposeAll();
+  };
+
+  const lifecycle = createRenderLoopController({
+    onFrame: (now) => runFrame(now),
+    onResetClock: () => {
+      lastNow = performance.now();
+    },
+    onSuspendAudio: () => {
+      audio.suspend();
+    },
+    onResumeAudio: () => {
+      audio.resume();
+    },
+    onContextLost: () => {
+      swFence = null;
+    },
+    onDispose: () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
+
+      if (swFence && swGl2) {
+        try {
+          swGl2.deleteSync(swFence);
+        } catch {
+          // Ignore sync cleanup error when context is already gone
+        }
+        swFence = null;
+      }
+
+      cutscene.cancel();
+      bounce?.dispose();
+      bounce = null;
+      post.dispose();
+      audio.dispose();
+      envRT?.dispose();
+      envRT = null;
+      disposeSceneResources(scene);
+      disposeRendererAndContext(renderer);
+    },
+  });
+
+  window.addEventListener('resize', onResize);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+  renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('beforeunload', onBeforeUnload);
 
   let exitSignMat: THREE.MeshBasicMaterial | null = null;
   let lampBulbs: Array<{ mat: THREE.MeshBasicMaterial; pos: THREE.Vector3 }> = [];
@@ -584,15 +683,6 @@ async function boot(): Promise<void> {
     keys.delete(e.code);
   });
 
-  window.addEventListener('resize', () => {
-    const pr = getTargetPixelRatio();
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setPixelRatio(pr);
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    post.setSize(window.innerWidth, window.innerHeight, pr);
-  });
-
   // 5. Async Load Cycles-Baked Archive GLB + 3 Lightmaps + Specular HDR + Nightmare Monsters + 24 ElevenLabs Horror SFX!
   try {
     const dracoLoader = new DRACOLoader();
@@ -603,6 +693,10 @@ async function boot(): Promise<void> {
     hud.setReady(false, 'LOADING ARCHIVE...');
     const manifestRes = await fetch('./archive_manifest.json');
     const manifest = (await manifestRes.json()) as ArchiveManifest;
+    if (lifecycle.isDisposed()) {
+      dracoLoader.dispose();
+      return;
+    }
     if (!isSoftwareGl) {
       bounce = createArchiveBounceController(buildArchiveBounceScene(LAYOUT, manifest.lampBulbs));
     }
@@ -614,13 +708,23 @@ async function boot(): Promise<void> {
       envPromise,
       monsterRig.load(gltfLoader),
     ]);
+    if (lifecycle.isDisposed()) {
+      envHdr?.dispose();
+      dracoLoader.dispose();
+      for (const tex of Object.values(lightmaps)) {
+        tex.dispose();
+      }
+      disposeSceneResources(archiveGltf.scene);
+      disposeSceneResources(monsterRig.group);
+      return;
+    }
     // Stream all 28 ElevenLabs horror/ambient SFX & 13 voiceovers right after 3D visual assets land (zero boot contention!)
     void audio.preloadBuffers();
     audio.preloadVoiceBuffers();
 
     if (envHdr) {
       const pmrem = new THREE.PMREMGenerator(renderer);
-      const envRT = pmrem.fromEquirectangular(envHdr);
+      envRT = pmrem.fromEquirectangular(envHdr);
       scene.environment = envRT.texture;
       envHdr.dispose();
       pmrem.dispose();
@@ -647,10 +751,6 @@ async function boot(): Promise<void> {
     hud.setReady(false, 'LOAD ERROR — CHECK CONSOLE');
     return;
   }
-
-  window.addEventListener('beforeunload', () => {
-    bounce?.dispose();
-  });
 
   // Expose QA staging hook for Playwright Chrome Metal verification & pickup-freeze stress testing
   (window as unknown as Record<string, unknown>).__WARRANTY_VOID__ = {
@@ -883,15 +983,10 @@ async function boot(): Promise<void> {
     },
   };
 
-  // 6. Main 60+ FPS Animation Loop
-  let lastNow = performance.now();
-  let lastSwRender = -1000;
-  const swGl2 = isSoftwareGl && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? gl : null;
-  let swFence: WebGLSync | null = null;
-  let elapsedClock = 0;
+  // 6. Main 60+ FPS Animation Loop (single-RAF managed by lifecycle controller)
+  lastNow = performance.now();
 
   function tick(now: number): void {
-    requestAnimationFrame(tick);
     // On CPU software rasterizers (SwiftShader/llvmpipe), never queue Frame N+1 until Frame N
     // actually finishes rasterizing (non-blocking 0ns WebGL2 fenceSync -> max 1 frame in flight,
     // zero GPU-process backlog, instant compositor responsiveness!). Hardware GPUs bypass completely.
@@ -1102,7 +1197,8 @@ async function boot(): Promise<void> {
     }
   }
 
-  requestAnimationFrame(tick);
+  runFrame = tick;
+  lifecycle.start();
 }
 
 void boot();

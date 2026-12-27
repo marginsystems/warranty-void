@@ -367,6 +367,18 @@ export class ArchiveAudioEngine {
     void this.decodeAllBuffers();
   }
 
+  suspend(): void {
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  resume(): void {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
@@ -1340,7 +1352,7 @@ export class ArchiveAudioEngine {
     this.holdStep = 0;
     const melody = [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880.0, 698.46, 523.25, 659.25, 783.99, 987.77, 880.0, 783.99, 659.25, 587.33];
     this.holdMusicInterval = window.setInterval(() => {
-      if (!this.ctx || !this.masterGain || this.muted) return;
+      if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
       const { relX, dist } = getPhoneRel();
       const { pan, atten } = this.panFromRel(relX, dist);
       const now = this.ctx.currentTime;
