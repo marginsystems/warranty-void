@@ -38,14 +38,21 @@ export interface HudCallbacks {
   onPlayOtherChapter: (nextKind: MonsterKind) => void;
   onSkipCutscene: () => void;
   onReplayTape: (voiceId: VoiceLineId) => void;
+  onSelectWeapon?: (weapon: WeaponId) => void;
+}
+
+export interface HudOptions {
+  readonly touchFirst?: boolean;
 }
 
 export class ContractorHud {
   readonly root: HTMLDivElement;
+  private readonly cb: HudCallbacks;
 
   private readonly hudEl: HTMLDivElement;
   private readonly fusePipsEl: HTMLDivElement;
   private readonly fuseTextEl: HTMLSpanElement;
+  private readonly tapeCountEl: HTMLSpanElement;
   private readonly scoreTextEl: HTMLSpanElement;
   private readonly shiftLabelEl: HTMLSpanElement;
   private readonly objectiveHintEl: HTMLDivElement;
@@ -104,7 +111,54 @@ export class ContractorHud {
   private lastWeaponRendered: WeaponId | '' = '';
   private lastCodexKey = '';
 
-  constructor(container: HTMLElement, private readonly cb: HudCallbacks) {
+  // Per-frame dirty-check caches (zero redundant DOM mutations at 60 Hz)
+  private lastCinemaHidden = true;
+  private lastLbTransform = '';
+  private lastChapterOpacity = '';
+  private lastChapterKicker = 'CHAPTER I // GRAND MUNICIPAL ARCHIVE';
+  private lastChapterTitle = 'SECTION 4(B)';
+  private lastCommsHidden = true;
+  private lastCommsTape = false;
+  private lastCommsCutscenePos = false;
+  private lastCommsSpeaker = 'MARA // DISPATCH CH-04';
+  private lastCommsTitle = 'SHIFT BRIEFING';
+  private lastCommsText = '';
+  private lastCommsProgWidth = '0%';
+  private readonly lastCommsBarHeights: string[] = [];
+  private lastHudHidden = true;
+  private lastTitleHidden = false;
+  private lastPauseHidden = true;
+  private lastEndHidden = true;
+  private lastCaptionHidden = true;
+  private lastCaptionText = '';
+  private lastToastHidden = true;
+  private lastToastText = '';
+  private lastOwaGameplay = '';
+  private lastObjectiveHintText = 'Find 5 ceramic fuses for the Exit Breaker';
+  private lastObjectiveHintColor = '';
+  private lastBatteryText = '100%';
+  private lastBatteryWidth = '100%';
+  private lastBatteryCritical = false;
+  private lastSmackAlertHidden = true;
+  private lastComposureLabel = 'COMPOSURE';
+  private lastComposureText = '100%';
+  private lastComposureWidth = '100%';
+  private lastNoiseText = 'QUIET';
+  private lastNoiseClass = 'wv-noise-state';
+  private readonly lastNoisePipHeights: string[] = [];
+  private readonly lastNoisePipClasses: string[] = [];
+  private lastWeaponExtra = 'READY';
+  private lastMutedText = '[M] AUDIO ON';
+
+  constructor(container: HTMLElement, cb: HudCallbacks, options: HudOptions = {}) {
+    this.cb = cb;
+    const touchFirst = Boolean(options.touchFirst);
+    const titleControlsHtml = touchFirst
+      ? '<b>LEFT STICK</b> Move (Outer Ring Sprint) &nbsp;|&nbsp; <b>RIGHT DRAG</b> Look<br/><b>USE</b> Fuse / Tape / Phone &nbsp;|&nbsp; <b>FLASH</b> Smack Light &nbsp;|&nbsp; <b>CROUCH</b> Tiptoe &nbsp;|&nbsp; <b>ITEM</b> Use Tool'
+      : '<b>WASD</b> Move &nbsp;|&nbsp; <b>SHIFT</b> Sprint (Loud) &nbsp;|&nbsp; <b>C / CTRL</b> Tiptoe (Silent) &nbsp;|&nbsp; <b>MOUSE</b> Look<br/><b>1–4 / WHEEL</b> Broken Kit &nbsp;|&nbsp; <b>CLICK</b> Use Tool &nbsp;|&nbsp; <b>F</b> Smack Flashlight &nbsp;|&nbsp; <b>E</b> Fuse / Tape / Phone';
+    const pauseControlsHtml = touchFirst
+      ? '<b>LEFT STICK</b> Move &amp; Sprint &nbsp;|&nbsp; <b>RIGHT DRAG</b> Look &nbsp;|&nbsp; <b>1–4 SLOTS</b> Switch Tool<br/><b>FLASH</b> Smack Light &nbsp;|&nbsp; <b>USE</b> Fuse / Tape / Phone &nbsp;|&nbsp; <b>CROUCH</b> Silent Tiptoe &nbsp;|&nbsp; <b>ITEM</b> Use Tool'
+      : '<b>WASD</b> Move &nbsp;|&nbsp; <b>SHIFT</b> Sprint &nbsp;|&nbsp; <b>C</b> Silent Crouch &nbsp;|&nbsp; <b>1–4</b> Broken Tools<br/><b>F</b> Smack Flashlight &nbsp;|&nbsp; <b>E</b> Fuse / Evidence Tape / Support Phone &nbsp;|&nbsp; <b>M</b> Mute &nbsp;|&nbsp; <b>R</b> Retry';
     this.root = document.createElement('div');
     container.appendChild(this.root);
 
@@ -220,7 +274,7 @@ export class ContractorHud {
 
       <!-- TITLE OVERLAY -->
       <div class="wv-overlay title-layout" id="wv-title-overlay">
-        <div class="wv-folder" style="max-width:540px;padding:20px 24px">
+        <div class="wv-folder wv-folder-title">
           <div class="wv-title-meta-row">
             <div class="wv-stamp" style="margin-bottom:0">DIRECTOR'S CUT · VOICED EDITION</div>
             <button class="wv-toggle-chip on" id="wv-intro-toggle" type="button">CINEMATIC INTRO: ON</button>
@@ -243,8 +297,7 @@ export class ContractorHud {
           </div>
 
           <div class="wv-controls-box">
-            <b>WASD</b> Move &nbsp;|&nbsp; <b>SHIFT</b> Sprint (Loud) &nbsp;|&nbsp; <b>C / CTRL</b> Tiptoe (Silent) &nbsp;|&nbsp; <b>MOUSE</b> Look<br/>
-            <b>1–4 / WHEEL</b> Broken Kit &nbsp;|&nbsp; <b>CLICK</b> Use Tool &nbsp;|&nbsp; <b>F</b> Smack Flashlight &nbsp;|&nbsp; <b>E</b> Fuse / Tape / Phone
+            ${titleControlsHtml}
           </div>
 
           <div class="wv-btn-row">
@@ -269,8 +322,7 @@ export class ContractorHud {
             predecessors (#404), or expired surplus ordnance.
           </div>
           <div class="wv-controls-box" style="margin-top:8px;margin-bottom:12px">
-            <b>WASD</b> Move &nbsp;|&nbsp; <b>SHIFT</b> Sprint &nbsp;|&nbsp; <b>C</b> Silent Crouch &nbsp;|&nbsp; <b>1–4</b> Broken Tools<br/>
-            <b>F</b> Smack Flashlight &nbsp;|&nbsp; <b>E</b> Fuse / Evidence Tape / Support Phone &nbsp;|&nbsp; <b>M</b> Mute &nbsp;|&nbsp; <b>R</b> Retry
+            ${pauseControlsHtml}
           </div>
           <div class="wv-btn-row">
             <button class="wv-primary-btn" id="wv-resume-btn" type="button">RESUME SHIFT</button>
@@ -287,6 +339,7 @@ export class ContractorHud {
     this.hudEl = this.root.querySelector('#wv-hud')!;
     this.fusePipsEl = this.root.querySelector('#wv-fuse-pips')!;
     this.fuseTextEl = this.root.querySelector('#wv-fuse-text')!;
+    this.tapeCountEl = this.root.querySelector('#wv-tape-count')!;
     this.scoreTextEl = this.root.querySelector('#wv-score-text')!;
     this.shiftLabelEl = this.root.querySelector('#wv-shift-tag')!;
     this.objectiveHintEl = this.root.querySelector('#wv-obj-hint')!;
@@ -304,6 +357,10 @@ export class ContractorHud {
     this.composureFillEl = this.root.querySelector('#wv-comp-fill')!;
     this.noiseStateEl = this.root.querySelector('#wv-noise-state')!;
     this.noisePips = Array.from(this.root.querySelectorAll('#wv-noise-bars .wv-noise-pip'));
+    for (let i = 0; i < this.noisePips.length; i++) {
+      this.lastNoisePipHeights.push('');
+      this.lastNoisePipClasses.push('wv-noise-pip');
+    }
 
     this.slotEls = {
       flag_pistol: this.root.querySelector('[data-w="flag_pistol"]')!,
@@ -328,6 +385,9 @@ export class ContractorHud {
     this.commsTextEl = this.root.querySelector('#wv-comms-text')!;
     this.commsProgressFillEl = this.root.querySelector('#wv-comms-prog')!;
     this.commsBars = Array.from(this.root.querySelectorAll('#wv-comms-wave .wv-comms-bar'));
+    for (let i = 0; i < this.commsBars.length; i++) {
+      this.lastCommsBarHeights.push('');
+    }
 
     this.titleOverlay = this.root.querySelector('#wv-title-overlay')!;
     this.startBtn = this.root.querySelector('#play-btn')!;
@@ -354,6 +414,18 @@ export class ContractorHud {
     this.root.querySelector('#wv-resume-btn')!.addEventListener('click', () => this.cb.onResume());
     this.root.querySelector('#wv-pause-restart')!.addEventListener('click', () => this.cb.onRestart());
     this.root.querySelector('#wv-pause-title')!.addEventListener('click', () => this.cb.onReturnTitle());
+    for (const [id, el] of Object.entries(this.slotEls) as Array<[WeaponId, HTMLDivElement]>) {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.cb.onSelectWeapon?.(id);
+      });
+    }
+  }
+
+  private setElHidden(el: HTMLElement, hidden: boolean, current: boolean): boolean {
+    if (hidden === current) return current;
+    el.classList.toggle('hidden', hidden);
+    return hidden;
   }
 
   selectShift(kind: MonsterKind): void {
@@ -368,25 +440,35 @@ export class ContractorHud {
   }
 
   setMuted(muted: boolean): void {
-    this.mutePillEl.textContent = muted ? '[M] MUTED' : '[M] AUDIO ON';
+    const nextText = muted ? '[M] MUTED' : '[M] AUDIO ON';
+    if (nextText !== this.lastMutedText) {
+      this.lastMutedText = nextText;
+      this.mutePillEl.textContent = nextText;
+    }
   }
 
   clearTransient(): void {
     this.captionTimer = 0;
     this.toastTimer = 0;
-    this.captionEl.classList.add('hidden');
-    this.bonusToastEl.classList.add('hidden');
+    this.lastCaptionHidden = this.setElHidden(this.captionEl, true, this.lastCaptionHidden);
+    this.lastToastHidden = this.setElHidden(this.bonusToastEl, true, this.lastToastHidden);
   }
 
   showCaption(text: string, duration = 3.2): void {
-    this.captionEl.textContent = text;
-    this.captionEl.classList.remove('hidden');
+    if (text !== this.lastCaptionText) {
+      this.lastCaptionText = text;
+      this.captionEl.textContent = text;
+    }
+    this.lastCaptionHidden = this.setElHidden(this.captionEl, false, this.lastCaptionHidden);
     this.captionTimer = duration;
   }
 
   showBonusToast(text: string, duration = 2.6): void {
-    this.bonusToastEl.textContent = text;
-    this.bonusToastEl.classList.remove('hidden');
+    if (text !== this.lastToastText) {
+      this.lastToastText = text;
+      this.bonusToastEl.textContent = text;
+    }
+    this.lastToastHidden = this.setElHidden(this.bonusToastEl, false, this.lastToastHidden);
     this.toastTimer = duration;
   }
 
@@ -400,77 +482,133 @@ export class ContractorHud {
   ): void {
     if (this.captionTimer > 0) {
       this.captionTimer -= dt;
-      if (this.captionTimer <= 0) this.captionEl.classList.add('hidden');
+      if (this.captionTimer <= 0) {
+        this.lastCaptionHidden = this.setElHidden(this.captionEl, true, this.lastCaptionHidden);
+      }
     }
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
-      if (this.toastTimer <= 0) this.bonusToastEl.classList.add('hidden');
+      if (this.toastTimer <= 0) {
+        this.lastToastHidden = this.setElHidden(this.bonusToastEl, true, this.lastToastHidden);
+      }
     }
 
     const inCutscene = Boolean(cutscene && cutscene.active);
     const mode = sim.mode;
     const hideAllForScare = jumpscareActive;
 
-    // 0A. Cinematic Letterbox Bars & AAA Chapter Title Cards
-    this.cinemaLayerEl.classList.toggle('hidden', !inCutscene || hideAllForScare);
-    if (inCutscene && cutscene && !hideAllForScare) {
+    // 0A. Cinematic Letterbox Bars & AAA Chapter Title Cards (dirty-checked)
+    const cinemaHidden = !inCutscene || hideAllForScare;
+    this.lastCinemaHidden = this.setElHidden(this.cinemaLayerEl, cinemaHidden, this.lastCinemaHidden);
+    if (!cinemaHidden && cutscene) {
       const lbScale = Math.max(0, Math.min(1, cutscene.letterbox));
-      this.lbTopEl.style.transform = `scaleY(${lbScale})`;
-      this.lbBotEl.style.transform = `scaleY(${lbScale})`;
-      this.chapterCardEl.style.opacity = cutscene.chapterAlpha.toFixed(3);
+      const lbTransform = `scaleY(${lbScale})`;
+      if (lbTransform !== this.lastLbTransform) {
+        this.lastLbTransform = lbTransform;
+        this.lbTopEl.style.transform = lbTransform;
+        this.lbBotEl.style.transform = lbTransform;
+      }
+      const nextOpacity = cutscene.chapterAlpha.toFixed(3);
+      if (nextOpacity !== this.lastChapterOpacity) {
+        this.lastChapterOpacity = nextOpacity;
+        this.chapterCardEl.style.opacity = nextOpacity;
+      }
       if (cutscene.chapterAlpha > 0.01) {
-        this.chapterKickerEl.textContent = cutscene.chapterKicker;
-        this.chapterTitleEl.textContent = cutscene.chapterTitle;
+        if (cutscene.chapterKicker !== this.lastChapterKicker) {
+          this.lastChapterKicker = cutscene.chapterKicker;
+          this.chapterKickerEl.textContent = cutscene.chapterKicker;
+        }
+        if (cutscene.chapterTitle !== this.lastChapterTitle) {
+          this.lastChapterTitle = cutscene.chapterTitle;
+          this.chapterTitleEl.textContent = cutscene.chapterTitle;
+        }
       }
     }
 
-    // 0B. Live Walkie-Talkie Radio & Vintage Dictaphone Comms Banner
+    // 0B. Live Walkie-Talkie Radio & Vintage Dictaphone Comms Banner (dirty-checked)
     const showComms = Boolean(transmission) && !hideAllForScare && mode !== 'title';
-    this.commsEl.classList.toggle('hidden', !showComms);
+    this.lastCommsHidden = this.setElHidden(this.commsEl, !showComms, this.lastCommsHidden);
     if (showComms && transmission) {
-      this.commsEl.classList.toggle('tape', transmission.channel === 'tape');
-      this.commsEl.classList.toggle('cutscene-pos', inCutscene);
-      this.commsSpeakerEl.textContent = transmission.speaker;
-      this.commsTitleEl.textContent = `// ${transmission.title}`;
-      this.commsTextEl.textContent = `"${transmission.subtitle}"`;
-      this.commsProgressFillEl.style.width = `${Math.round(transmission.progress * 100)}%`;
+      const isTape = transmission.channel === 'tape';
+      if (isTape !== this.lastCommsTape) {
+        this.lastCommsTape = isTape;
+        this.commsEl.classList.toggle('tape', isTape);
+      }
+      if (inCutscene !== this.lastCommsCutscenePos) {
+        this.lastCommsCutscenePos = inCutscene;
+        this.commsEl.classList.toggle('cutscene-pos', inCutscene);
+      }
+      if (transmission.speaker !== this.lastCommsSpeaker) {
+        this.lastCommsSpeaker = transmission.speaker;
+        this.commsSpeakerEl.textContent = transmission.speaker;
+      }
+      const nextCommsTitle = `// ${transmission.title}`;
+      if (nextCommsTitle !== this.lastCommsTitle) {
+        this.lastCommsTitle = nextCommsTitle;
+        this.commsTitleEl.textContent = nextCommsTitle;
+      }
+      const nextCommsText = `"${transmission.subtitle}"`;
+      if (nextCommsText !== this.lastCommsText) {
+        this.lastCommsText = nextCommsText;
+        this.commsTextEl.textContent = nextCommsText;
+      }
+      const nextProgWidth = `${Math.round(transmission.progress * 100)}%`;
+      if (nextProgWidth !== this.lastCommsProgWidth) {
+        this.lastCommsProgWidth = nextProgWidth;
+        this.commsProgressFillEl.style.width = nextProgWidth;
+      }
 
       const tWave = performance.now() * 0.014;
       for (let i = 0; i < this.commsBars.length; i++) {
         const shape = 0.55 + 0.45 * Math.sin(tWave + i * 1.15);
         const h = Math.max(3, Math.min(15, Math.round(3 + transmission.level * 12 * shape)));
-        this.commsBars[i].style.height = `${h}px`;
+        const hStr = `${h}px`;
+        if (hStr !== this.lastCommsBarHeights[i]) {
+          this.lastCommsBarHeights[i] = hStr;
+          this.commsBars[i].style.height = hStr;
+        }
       }
     }
 
-    // Hide gameplay HUD during jumpscare OR active cutscene
-    this.hudEl.classList.toggle('hidden', hideAllForScare || inCutscene || mode !== 'playing');
-    this.titleOverlay.classList.toggle('hidden', mode !== 'title');
-    this.pauseOverlay.classList.toggle('hidden', mode !== 'paused');
+    // Hide gameplay HUD during jumpscare OR active cutscene (dirty-checked)
+    const hudHidden = hideAllForScare || inCutscene || mode !== 'playing';
+    this.lastHudHidden = this.setElHidden(this.hudEl, hudHidden, this.lastHudHidden);
+    this.lastTitleHidden = this.setElHidden(this.titleOverlay, mode !== 'title', this.lastTitleHidden);
+    this.lastPauseHidden = this.setElHidden(this.pauseOverlay, mode !== 'paused', this.lastPauseHidden);
+
+    const owaGameplay = hudHidden ? 'false' : 'true';
+    if (owaGameplay !== this.lastOwaGameplay) {
+      this.lastOwaGameplay = owaGameplay;
+      const body = this.root.ownerDocument?.body ?? (typeof document !== 'undefined' ? document.body : null);
+      if (body?.dataset) {
+        body.dataset.owaGameplay = owaGameplay;
+      }
+    }
 
     if (mode === 'paused') {
       this.renderCodex(sim);
     }
 
     // Wait for Escape Epilogue Cutscene to finish before presenting the Victory Dossier!
-    if ((mode === 'dead' || mode === 'won') && !hideAllForScare && !inCutscene) {
+    const showEnd = (mode === 'dead' || mode === 'won') && !hideAllForScare && !inCutscene;
+    if (showEnd) {
       if (this.lastModeRendered !== mode) {
         this.renderEndScreen(sim);
       }
-      this.endOverlay.classList.remove('hidden');
+      this.lastEndHidden = this.setElHidden(this.endOverlay, false, this.lastEndHidden);
       this.lastModeRendered = mode;
     } else {
-      this.endOverlay.classList.add('hidden');
+      this.lastEndHidden = this.setElHidden(this.endOverlay, true, this.lastEndHidden);
       if (!hideAllForScare && !inCutscene) {
         this.lastModeRendered = mode;
       }
     }
 
-    if (mode !== 'playing' || hideAllForScare || inCutscene) return;
+    if (hudHidden) return;
 
     // Hide minor caption bar whenever full voiced Comms banner is visible so there is ZERO overlap
     if (showComms) {
-      this.captionEl.classList.add('hidden');
+      this.lastCaptionHidden = this.setElHidden(this.captionEl, true, this.lastCaptionHidden);
     }
 
     // 1. Fuses, Evidence Tapes & Score Ticket (diffed -> ZERO DOM thrashing at 60fps!)
@@ -483,8 +621,7 @@ export class ContractorHud {
       this.shiftLabelEl.textContent = REMIX[sim.monsterKind].hudName;
       this.fuseTextEl.textContent = held > 0 ? `FUSES ${inst}/5 (+${held} HELD)` : `FUSES ${inst} / 5`;
       this.scoreTextEl.textContent = `${sim.stats.score.toLocaleString()} PTS`;
-      const tapeEl = this.root.querySelector('#wv-tape-count');
-      if (tapeEl) tapeEl.textContent = `TAPES ${cards} / 4`;
+      this.tapeCountEl.textContent = `TAPES ${cards} / 4`;
 
       let pipsHtml = '';
       for (let i = 0; i < 5; i++) {
@@ -493,18 +630,30 @@ export class ContractorHud {
       }
       this.fusePipsEl.innerHTML = pipsHtml;
 
+      let nextColor = '#821818';
       if (sim.shutterOpen) {
-        this.objectiveHintEl.style.color = '#146e38';
+        nextColor = '#146e38';
       } else if (held > 0) {
-        this.objectiveHintEl.textContent = `Slot ${held} fuse${held > 1 ? 's' : ''} into the South Exit Breaker Panel`;
-        this.objectiveHintEl.style.color = '#8a4c00';
+        const nextHint = `Slot ${held} fuse${held > 1 ? 's' : ''} into the South Exit Breaker Panel`;
+        if (nextHint !== this.lastObjectiveHintText) {
+          this.lastObjectiveHintText = nextHint;
+          this.objectiveHintEl.textContent = nextHint;
+        }
+        nextColor = '#8a4c00';
       } else {
-        this.objectiveHintEl.textContent = `Find ${5 - inst} ceramic fuse${5 - inst === 1 ? '' : 's'} & uncover Archive Tapes`;
-        this.objectiveHintEl.style.color = '#821818';
+        const nextHint = `Find ${5 - inst} ceramic fuse${5 - inst === 1 ? '' : 's'} & uncover Archive Tapes`;
+        if (nextHint !== this.lastObjectiveHintText) {
+          this.lastObjectiveHintText = nextHint;
+          this.objectiveHintEl.textContent = nextHint;
+        }
+      }
+      if (nextColor !== this.lastObjectiveHintColor) {
+        this.lastObjectiveHintColor = nextColor;
+        this.objectiveHintEl.style.color = nextColor;
       }
     }
 
-    // Live Exit Shutter directional bearing during breach escape climax!
+    // Live Exit Shutter directional bearing during breach escape climax (dirty-checked!)
     if (sim.shutterOpen) {
       const dx = sim.layout.exitShutter.x - sim.player.x;
       const dz = sim.layout.exitShutter.z - sim.player.z;
@@ -525,7 +674,11 @@ export class ContractorHud {
             : dotR > 0
               ? '► EXIT RIGHT'
               : '◄ EXIT LEFT';
-      this.objectiveHintEl.textContent = `${dirLabel} — SOUTH SHUTTER (${distM}m)`;
+      const nextBearing = `${dirLabel} — SOUTH SHUTTER (${distM}m)`;
+      if (nextBearing !== this.lastObjectiveHintText) {
+        this.lastObjectiveHintText = nextBearing;
+        this.objectiveHintEl.textContent = nextBearing;
+      }
     }
 
     // 2. Diegetic Interaction Prompt (diffed!)
@@ -540,20 +693,43 @@ export class ContractorHud {
       }
     }
 
-    // 3. Battery & Composure Gauges
+    // 3. Battery & Composure Gauges (dirty-checked -> ZERO DOM writes when unchanged!)
     const batPct = Math.round((sim.player.flashlightBattery / sim.player.flashlightMaxBattery) * 100);
-    this.batteryPctEl.textContent = sim.player.flashlightOn ? `${batPct}%` : 'DEAD';
-    this.batteryFillEl.style.width = `${batPct}%`;
+    const batText = sim.player.flashlightOn ? `${batPct}%` : 'DEAD';
+    if (batText !== this.lastBatteryText) {
+      this.lastBatteryText = batText;
+      this.batteryPctEl.textContent = batText;
+    }
+    const batWidth = `${batPct}%`;
+    if (batWidth !== this.lastBatteryWidth) {
+      this.lastBatteryWidth = batWidth;
+      this.batteryFillEl.style.width = batWidth;
+    }
     const critical = !sim.player.flashlightOn || sim.player.flashlightBattery <= 4.0;
-    this.batteryFillEl.classList.toggle('critical', critical);
-    this.smackAlertEl.classList.toggle('hidden', !critical);
+    if (critical !== this.lastBatteryCritical) {
+      this.lastBatteryCritical = critical;
+      this.batteryFillEl.classList.toggle('critical', critical);
+    }
+    this.lastSmackAlertHidden = this.setElHidden(this.smackAlertEl, !critical, this.lastSmackAlertHidden);
 
-    this.composureLabelEl.textContent = sim.monsterKind === 'gary' ? 'EYE BLINK METER' : 'NERVE';
+    const compLabel = sim.monsterKind === 'gary' ? 'EYE BLINK METER' : 'NERVE';
+    if (compLabel !== this.lastComposureLabel) {
+      this.lastComposureLabel = compLabel;
+      this.composureLabelEl.textContent = compLabel;
+    }
     const compPct = Math.round(sim.player.composure * 100);
-    this.composurePctEl.textContent = `${compPct}%`;
-    this.composureFillEl.style.width = `${compPct}%`;
+    const compText = `${compPct}%`;
+    if (compText !== this.lastComposureText) {
+      this.lastComposureText = compText;
+      this.composurePctEl.textContent = compText;
+    }
+    const compWidth = `${compPct}%`;
+    if (compWidth !== this.lastComposureWidth) {
+      this.lastComposureWidth = compWidth;
+      this.composureFillEl.style.width = compWidth;
+    }
 
-    // 3B. Live Acoustic Signature / Stealth Noise Risk Meter!
+    // 3B. Live Acoustic Signature / Stealth Noise Risk Meter (dirty-checked!)
     let recentMaxRadius = 0;
     for (let i = sim.recentNoises.length - 1; i >= 0; i--) {
       const n = sim.recentNoises[i];
@@ -577,16 +753,31 @@ export class ContractorHud {
     } else if (sim.player.crouching) {
       noiseLevel = 1;
     }
-    this.noiseStateEl.textContent = noiseText;
-    this.noiseStateEl.className = `wv-noise-state ${noiseCls}`.trim();
+    if (noiseText !== this.lastNoiseText) {
+      this.lastNoiseText = noiseText;
+      this.noiseStateEl.textContent = noiseText;
+    }
+    const nextNoiseClass = `wv-noise-state ${noiseCls}`.trim();
+    if (nextNoiseClass !== this.lastNoiseClass) {
+      this.lastNoiseClass = nextNoiseClass;
+      this.noiseStateEl.className = nextNoiseClass;
+    }
     for (let i = 0; i < this.noisePips.length; i++) {
       const pip = this.noisePips[i];
       const active = i < noiseLevel;
-      pip.style.height = active ? `${4 + i * 1.8}px` : '3px';
-      pip.className = `wv-noise-pip${active ? (noiseCls === 'loud' ? ' on-loud' : noiseCls === 'audible' ? ' on-audible' : ' on-silent') : ''}`;
+      const nextHeight = active ? `${4 + i * 1.8}px` : '3px';
+      if (nextHeight !== this.lastNoisePipHeights[i]) {
+        this.lastNoisePipHeights[i] = nextHeight;
+        pip.style.height = nextHeight;
+      }
+      const nextPipClass = `wv-noise-pip${active ? (noiseCls === 'loud' ? ' on-loud' : noiseCls === 'audible' ? ' on-audible' : ' on-silent') : ''}`;
+      if (nextPipClass !== this.lastNoisePipClasses[i]) {
+        this.lastNoisePipClasses[i] = nextPipClass;
+        pip.className = nextPipClass;
+      }
     }
 
-    // 4. Equipped Weapon Card
+    // 4. Equipped Weapon Card (dirty-checked!)
     const w = sim.player.equippedWeapon;
     if (w !== this.lastWeaponRendered) {
       this.lastWeaponRendered = w;
@@ -597,14 +788,23 @@ export class ContractorHud {
       this.weaponNameEl.textContent = meta.name;
       this.weaponTagEl.textContent = meta.tag;
     }
-    if (w === 'flag_pistol') {
-      this.weaponExtraEl.textContent = sim.player.flagExtended ? 'WIND BACK IN' : 'LOADED?';
-    } else if (w === 'confetti_shotgun') {
-      this.weaponExtraEl.textContent = sim.player.weaponCooldown > 0 ? 'REPACKING' : 'FESTIVE';
-    } else if (w === 'rubber_chicken') {
-      this.weaponExtraEl.textContent = sim.player.hasChicken ? '1 IN HAND' : 'THROWN [E]';
-    } else {
-      this.weaponExtraEl.textContent = `×${sim.player.grenadeAmmo} SURPLUS`;
+    const nextWeaponExtra =
+      w === 'flag_pistol'
+        ? sim.player.flagExtended
+          ? 'WIND BACK IN'
+          : 'LOADED?'
+        : w === 'confetti_shotgun'
+          ? sim.player.weaponCooldown > 0
+            ? 'REPACKING'
+            : 'FESTIVE'
+          : w === 'rubber_chicken'
+            ? sim.player.hasChicken
+              ? '1 IN HAND'
+              : 'THROWN [E]'
+            : `×${sim.player.grenadeAmmo} SURPLUS`;
+    if (nextWeaponExtra !== this.lastWeaponExtra) {
+      this.lastWeaponExtra = nextWeaponExtra;
+      this.weaponExtraEl.textContent = nextWeaponExtra;
     }
   }
 

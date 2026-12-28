@@ -8,6 +8,9 @@ export const DESKTOP_SHADOW_MAP_SIZE = 1024;
 export const PHONE_VIEWPORT_MAX_SHORT_SIDE = 540;
 export const PHONE_VIEWPORT_MAX_LONG_SIDE = 1024;
 
+export const PORTRAIT_FOV_MAX = 84;
+export const FOV_UPDATE_EPSILON = 1e-4;
+
 export interface MediaQueryLike {
   readonly matches: boolean;
 }
@@ -160,4 +163,40 @@ export function resolveMobileRenderTier(
     pixelRatio: getTargetPixelRatio(rawDpr, isPhone, isSoftwareGl),
     shadowMapSize: getShadowMapSize(isPhone),
   };
+}
+
+/**
+ * Computes portrait-scaled vertical FOV (degrees):
+ * - Returns `baseFov` unchanged when `aspect >= 1` or when aspect/baseFov are non-finite/non-positive.
+ * - Smoothly widens vertical FOV when `aspect < 1` (capped at `PORTRAIT_FOV_MAX` = 84 degrees)
+ *   to preserve comfortable horizontal sightlines on upright phones.
+ */
+export function portraitFov(baseFov: number, aspect: number): number {
+  if (!Number.isFinite(baseFov) || baseFov <= 0) return baseFov;
+  if (!Number.isFinite(aspect) || aspect <= 0 || aspect >= 1) return baseFov;
+  const halfRad = (baseFov * Math.PI) / 360;
+  const widened = (2 * Math.atan(Math.tan(halfRad) / Math.sqrt(aspect)) * 180) / Math.PI;
+  return Math.min(PORTRAIT_FOV_MAX, Math.max(baseFov, widened));
+}
+
+export interface PerspectiveCameraLike {
+  fov: number;
+  updateProjectionMatrix(): void;
+}
+
+/**
+ * Updates `camera.fov` and calls `camera.updateProjectionMatrix()` only when the
+ * new FOV differs from `camera.fov` by more than `epsilon` (default `1e-4`).
+ */
+export function setCameraFovIfChanged(
+  camera: PerspectiveCameraLike,
+  nextFov: number,
+  epsilon = FOV_UPDATE_EPSILON,
+): boolean {
+  if (!Number.isFinite(nextFov) || Math.abs(camera.fov - nextFov) <= epsilon) {
+    return false;
+  }
+  camera.fov = nextFov;
+  camera.updateProjectionMatrix();
+  return true;
 }

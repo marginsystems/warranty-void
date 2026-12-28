@@ -16,6 +16,8 @@ import {
   detectIsPhone,
   getShadowMapSize,
   getTargetPixelRatio,
+  portraitFov,
+  setCameraFovIfChanged,
 } from './render/mobile-tier.ts';
 import { MonsterVisualRig } from './render/monster-rig.ts';
 import { createHorrorPostPipeline } from './render/post-pipeline.ts';
@@ -32,6 +34,7 @@ import { LAYOUT } from './sim/layout.ts';
 import type { ArchiveManifest, MonsterKind, SimEvent, WeaponId } from './sim/types.ts';
 import { CARD_TO_TAPE_ID, EVIDENCE_TAPE_META, type VoiceLineId } from './story/story-script.ts';
 import { ContractorHud } from './ui/contractor-hud.ts';
+import { TouchControls, clampLookPitch, isTouchFirstDevice } from './ui/touch-controls.ts';
 import './ui/styles.css';
 
 const WEAPON_ORDER: WeaponId[] = ['flag_pistol', 'confetti_shotgun', 'rubber_chicken', 'dud_grenade'];
@@ -51,41 +54,53 @@ async function boot(): Promise<void> {
   const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
   const audio = new ArchiveAudioEngine();
   const cutscene = new CutsceneDirector();
+  const touchFirst = isTouchFirstDevice();
+  if (touchFirst) {
+    document.body.classList.add('wv-touch-ui');
+  }
+  let touchControls: TouchControls | null = null;
   let jumpscareTimer = 0;
   let deathSignoffPending = false;
   let requestLock = () => {};
   let startShift = (_kind: MonsterKind, _withIntro = false) => {};
   let skipActiveCutscene = () => {};
+  let selectWeaponAction = (_weapon: WeaponId) => {};
 
-  const hud = new ContractorHud(app, {
-    onStartShift: (kind, withIntro) => startShift(kind, withIntro),
-    onResume: () => {
-      if (sim.mode === 'paused') {
-        sim.mode = 'playing';
-        requestLock();
-      }
+  const hud = new ContractorHud(
+    app,
+    {
+      onStartShift: (kind, withIntro) => startShift(kind, withIntro),
+      onResume: () => {
+        if (sim.mode === 'paused') {
+          sim.mode = 'playing';
+          requestLock();
+        }
+      },
+      onRestart: () => startShift(sim.monsterKind, false),
+      onToggleMute: () => {
+        const m = audio.toggleMute();
+        hud.setMuted(m);
+      },
+      onReturnTitle: () => {
+        audio.stopHoldMusic();
+        audio.stopVoice(false);
+        cutscene.cancel();
+        touchControls?.reset();
+        jumpscareTimer = 0;
+        deathSignoffPending = false;
+        sim.reset(sim.monsterKind, 'title');
+        document.exitPointerLock?.();
+      },
+      onPlayOtherChapter: (nextKind: MonsterKind) => startShift(nextKind, true),
+      onSkipCutscene: () => skipActiveCutscene(),
+      onReplayTape: (voiceId: VoiceLineId) => {
+        audio.ensureStarted();
+        audio.playVoiceLine(voiceId, { interrupt: true });
+      },
+      onSelectWeapon: (weapon: WeaponId) => selectWeaponAction(weapon),
     },
-    onRestart: () => startShift(sim.monsterKind, false),
-    onToggleMute: () => {
-      const m = audio.toggleMute();
-      hud.setMuted(m);
-    },
-    onReturnTitle: () => {
-      audio.stopHoldMusic();
-      audio.stopVoice(false);
-      cutscene.cancel();
-      jumpscareTimer = 0;
-      deathSignoffPending = false;
-      sim.reset(sim.monsterKind, 'title');
-      document.exitPointerLock?.();
-    },
-    onPlayOtherChapter: (nextKind: MonsterKind) => startShift(nextKind, true),
-    onSkipCutscene: () => skipActiveCutscene(),
-    onReplayTape: (voiceId: VoiceLineId) => {
-      audio.ensureStarted();
-      audio.playVoiceLine(voiceId, { interrupt: true });
-    },
-  });
+    { touchFirst },
+  );
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
   // 1. Renderer (WebGL2 + PCF Shadows + AgX Horror Finishing Pass)
@@ -117,7 +132,8 @@ async function boot(): Promise<void> {
   scene.background = new THREE.Color(0x020408);
   scene.fog = new THREE.FogExp2(REMIX.look.fogColor, REMIX.look.fogDensity);
 
-  const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.06, 48);
+  const initialAspect = window.innerWidth / window.innerHeight;
+  const camera = new THREE.PerspectiveCamera(portraitFov(68, initialAspect), initialAspect, 0.06, 48);
   camera.rotation.order = 'YXZ';
   scene.add(camera);
 
@@ -148,13 +164,20 @@ async function boot(): Promise<void> {
   const onResize = (): void => {
     if (lifecycle.isDisposed()) return;
     const pr = computePixelRatio();
-    camera.aspect = window.innerWidth / window.innerHeight;
+    const nextAspect = window.innerWidth / window.innerHeight;
+    camera.aspect = nextAspect;
+    if (!cutscene.isActive() && jumpscareTimer <= 0 && sim.mode !== 'playing') {
+      camera.fov = portraitFov(68, nextAspect);
+    }
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(pr);
     renderer.setSize(window.innerWidth, window.innerHeight);
     post.setSize(window.innerWidth, window.innerHeight, pr);
   };
   const onVisibilityChange = (): void => {
+    if (document.hidden) {
+      touchControls?.reset();
+    }
     lifecycle.handleVisibilityChange();
   };
   const onContextLost = (event: Event): void => {
@@ -176,6 +199,7 @@ async function boot(): Promise<void> {
       lastNow = performance.now();
     },
     onSuspendAudio: () => {
+      touchControls?.reset();
       audio.suspend();
     },
     onResumeAudio: () => {
@@ -183,6 +207,7 @@ async function boot(): Promise<void> {
     },
     onContextLost: () => {
       swFence = null;
+      touchControls?.reset();
     },
     onDispose: () => {
       window.removeEventListener('resize', onResize);
@@ -191,6 +216,10 @@ async function boot(): Promise<void> {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
+
+      touchControls?.dispose();
+      touchControls = null;
+      document.body.classList.remove('wv-touch-ui');
 
       if (swFence && swGl2) {
         try {
@@ -244,6 +273,7 @@ async function boot(): Promise<void> {
   let assetsReady = false;
 
   requestLock = () => {
+    if (touchFirst) return;
     try {
       const maybePromise = renderer.domElement.requestPointerLock?.() as Promise<void> | undefined;
       maybePromise?.catch?.(() => {
@@ -273,6 +303,7 @@ async function boot(): Promise<void> {
     audio.stopVoice(false);
     audio.resetShiftCooldowns();
     cutscene.cancel();
+    touchControls?.reset();
     resetScoreReporter();
     sim.reset(kind, 'playing');
     spokenFuseMilestones.clear();
@@ -289,8 +320,7 @@ async function boot(): Promise<void> {
     jumpscareTimer = 0;
     deathSignoffPending = false;
     lastBatterySputterSound = -10;
-    camera.fov = 68;
-    camera.updateProjectionMatrix();
+    setCameraFovIfChanged(camera, portraitFov(68, camera.aspect));
 
     if (withIntro) {
       const introKind = kind === 'librarian' ? 'intro_librarian' : 'intro_gary';
@@ -314,29 +344,31 @@ async function boot(): Promise<void> {
     pointerLocked = document.pointerLockElement === renderer.domElement;
   });
 
-  let dragging = false;
-  renderer.domElement.addEventListener('mousedown', (e) => {
-    if (sim.mode !== 'playing' || cutscene.isActive()) return;
-    audio.ensureStarted();
-    if (!pointerLocked) {
-      requestLock();
-      dragging = true;
-    }
-    if (e.button === 0) {
-      fireActiveWeapon();
-    }
-  });
-  window.addEventListener('mouseup', () => {
-    dragging = false;
-  });
+  if (!touchFirst) {
+    let dragging = false;
+    renderer.domElement.addEventListener('mousedown', (e) => {
+      if (sim.mode !== 'playing' || cutscene.isActive()) return;
+      audio.ensureStarted();
+      if (!pointerLocked) {
+        requestLock();
+        dragging = true;
+      }
+      if (e.button === 0) {
+        fireActiveWeapon();
+      }
+    });
+    window.addEventListener('mouseup', () => {
+      dragging = false;
+    });
 
-  window.addEventListener('mousemove', (e) => {
-    if (sim.mode !== 'playing' || cutscene.isActive()) return;
-    if (!pointerLocked && !dragging) return;
-    const sens = 0.0022;
-    yaw -= e.movementX * sens;
-    pitch = Math.max(-1.34, Math.min(1.34, pitch - e.movementY * sens));
-  });
+    window.addEventListener('mousemove', (e) => {
+      if (sim.mode !== 'playing' || cutscene.isActive()) return;
+      if (!pointerLocked && !dragging) return;
+      const sens = 0.0022;
+      yaw -= e.movementX * sens;
+      pitch = Math.max(-1.34, Math.min(1.34, pitch - e.movementY * sens));
+    });
+  }
 
   const selectWeaponWithAudio = (w: WeaponId) => {
     if (sim.player.equippedWeapon !== w) {
@@ -344,6 +376,7 @@ async function boot(): Promise<void> {
       audio.playWeaponSwitch(w);
     }
   };
+  selectWeaponAction = selectWeaponWithAudio;
 
   const triggerReactiveMara = (id: VoiceLineId) => {
     if (spokenReactiveLines.has(id) || audio.isVoiceActive() || cutscene.isActive()) return;
@@ -563,6 +596,7 @@ async function boot(): Promise<void> {
           audio.stopHoldMusic();
           audio.stopVoice(false);
           cutscene.cancel();
+          touchControls?.reset();
           document.exitPointerLock?.();
           if (sim.stats.caughtByMonster) {
             // Visceral 0.95s monster face-lunge jumpscare + ElevenLabs shriek before Mara's radio sign-off!
@@ -578,6 +612,7 @@ async function boot(): Promise<void> {
           break;
         case 'player_escaped':
           audio.stopHoldMusic();
+          touchControls?.reset();
           document.exitPointerLock?.();
           cutscene.start('escape_epilogue', sim);
           audio.playVoiceLine('mara_escape_epilogue', { interrupt: true });
@@ -642,6 +677,7 @@ async function boot(): Promise<void> {
     if (e.code === 'KeyP' || e.code === 'Escape') {
       if (sim.mode === 'playing') {
         sim.mode = 'paused';
+        touchControls?.reset();
         document.exitPointerLock?.();
       } else if (sim.mode === 'paused') {
         sim.mode = 'playing';
@@ -682,6 +718,37 @@ async function boot(): Promise<void> {
   window.addEventListener('keyup', (e) => {
     keys.delete(e.code);
   });
+
+  // Mount touch-only upright portrait controls strictly on touch-first devices
+  if (touchFirst) {
+    touchControls = new TouchControls(app, renderer.domElement, {
+      onInteract: () => {
+        if (sim.mode !== 'playing' || cutscene.isActive()) return;
+        const evs: SimEvent[] = [];
+        sim.interact(evs);
+        handleEvents(evs);
+      },
+      onFlashlight: () => {
+        if (sim.mode !== 'playing' || cutscene.isActive()) return;
+        const evs: SimEvent[] = [];
+        sim.smackFlashlight(evs);
+        handleEvents(evs);
+      },
+      onUseItem: () => {
+        if (sim.mode !== 'playing' || cutscene.isActive()) return;
+        fireActiveWeapon();
+      },
+      onPause: () => {
+        if (sim.mode !== 'playing' || cutscene.isActive()) return;
+        sim.mode = 'paused';
+        touchControls?.reset();
+        document.exitPointerLock?.();
+      },
+      onSkipCutscene: () => skipActiveCutscene(),
+      isCutsceneActive: () => cutscene.isActive(),
+      onTouchActivity: () => audio.ensureStarted(),
+    });
+  }
 
   // 5. Async Load Cycles-Baked Archive GLB + 3 Lightmaps + Specular HDR + Nightmare Monsters + 24 ElevenLabs Horror SFX!
   try {
@@ -1061,10 +1128,22 @@ async function boot(): Promise<void> {
       if (keys.has('ArrowLeft')) yaw += 2.0 * dt;
       if (keys.has('ArrowRight')) yaw -= 2.0 * dt;
 
-      const fwd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-      const rgt = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-      const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-      const crouch = keys.has('KeyC') || keys.has('ControlLeft') || keys.has('ControlRight');
+      if (touchControls) {
+        const look = touchControls.consumeLookDelta();
+        if (look.yawDelta !== 0 || look.pitchDelta !== 0) {
+          yaw += look.yawDelta;
+          pitch = clampLookPitch(pitch + look.pitchDelta);
+        }
+      }
+
+      const keyFwd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const keyRgt = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+      const touchState = touchControls?.getState();
+      const useStick = Boolean(touchState && (touchState.forward !== 0 || touchState.right !== 0));
+      const fwd = useStick && touchState ? touchState.forward : keyFwd;
+      const rgt = useStick && touchState ? touchState.right : keyRgt;
+      const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || Boolean(touchState?.sprint);
+      const crouch = keys.has('KeyC') || keys.has('ControlLeft') || keys.has('ControlRight') || Boolean(touchState?.crouch);
 
       const events = sim.step(dt, { forward: fwd, right: rgt, yaw, pitch, sprint, crouch });
       handleEvents(events);
@@ -1078,10 +1157,10 @@ async function boot(): Promise<void> {
       // Adrenaline tunnel-vision FOV tightening, sprint FOV push, proximity heartbeat thump, strafe roll, & tactile kicks
       const sprintBoost = sim.player.sprinting && sim.player.speed > 2.2 ? 4.2 : 0;
       const hbThump = rawDanger > 0.25 ? Math.pow(Math.max(0, Math.sin(elapsedClock * (4.2 + rawDanger * 6.5))), 8) * rawDanger * 1.45 : 0;
-      const targetFov = 68 + sprintBoost - rawDanger * 6.5 - hbThump;
+      const targetFov = portraitFov(68 + sprintBoost - rawDanger * 6.5 - hbThump, camera.aspect);
       if (Math.abs(camera.fov - targetFov) > 0.04) {
-        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6.5);
-        camera.updateProjectionMatrix();
+        const nextFov = camera.fov + (targetFov - camera.fov) * Math.min(1, dt * 6.5);
+        setCameraFovIfChanged(camera, nextFov);
       }
 
       const targetStrafeTilt = -rgt * (sim.player.crouching ? 0.011 : 0.022);
@@ -1107,6 +1186,7 @@ async function boot(): Promise<void> {
 
       monsterRig.update(sim.monster, elapsedClock, dt, 0);
     } else if (sim.mode === 'title') {
+      setCameraFovIfChanged(camera, portraitFov(68, camera.aspect));
       // Moody low-lit dread beauty-pan inside the darkened Reading Hall with The Librarian looming in shadow!
       titlePanAngle += dt * 0.11;
       const camX = -0.65 + Math.sin(titlePanAngle) * 0.85;
@@ -1173,6 +1253,14 @@ async function boot(): Promise<void> {
     const prompt = sim.mode === 'playing' && !inCutscene ? sim.getNearestInteractable() : null;
     const transmission = audio.getActiveTransmission();
     hud.update(sim, prompt, dt, jumpscareTimer > 0, csOut, transmission);
+    if (touchControls) {
+      const showTouch = sim.mode === 'playing' && jumpscareTimer <= 0 && !inCutscene;
+      touchControls.setVisible(showTouch);
+      if (showTouch) {
+        touchControls.setInteractAvailable(prompt !== null);
+        touchControls.setFlashlightCritical(!sim.player.flashlightOn || sim.player.flashlightBattery <= 4.0);
+      }
+    }
 
     post.render({
       time: elapsedClock,

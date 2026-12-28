@@ -9,9 +9,11 @@
 html,
 body,
 #app {
-  width: 100vw;
+  width: 100%;
   height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
   background: #070a10;
   font-family: 'Courier New', Courier, monospace;
   color: #f0e6cc;
@@ -19,8 +21,9 @@ body,
 
 canvas.wv-canvas {
   display: block;
-  width: 100vw;
+  width: 100%;
   height: 100dvh;
+  touch-action: none;
 }
 
 /* =========================================================
@@ -390,6 +393,11 @@ canvas.wv-canvas {
   width: 100%;
   padding: 24px 28px;
   position: relative;
+}
+
+body.wv-touch-ui .wv-folder.wv-folder-title {
+  max-width: 540px;
+  padding: 20px 24px;
 }
 
 .wv-folder.death {
@@ -963,4 +971,396 @@ canvas.wv-canvas {
   font-size: 11px;
   line-height: 1.4;
   color: #362519;
+}
+
+/* =========================================================
+   TOUCH-ONLY UPRIGHT PORTRAIT CONTROLS & SAFE-AREA LAYOUT
+   ========================================================= */
+.wv-touch-controls {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  z-index: 20;
+  pointer-events: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.wv-touch-controls.hidden {
+  display: none;
+}
+
+.wv-touch-stick {
+  position: fixed;
+  left: calc(env(safe-area-inset-left, 0px) + 16px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  width: 120px;
+  height: 120px;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wv-touch-stick-base {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: rgba(18, 16, 14, 0.48);
+  border: 2px solid rgba(235, 222, 190, 0.44);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 244, 214, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.wv-touch-stick.active .wv-touch-stick-base {
+  background: rgba(24, 21, 17, 0.62);
+  border-color: rgba(242, 200, 108, 0.8);
+}
+
+.wv-touch-stick.sprinting .wv-touch-stick-base {
+  border-color: #f06543;
+  box-shadow: 0 0 14px rgba(240, 101, 67, 0.48), inset 0 0 0 1px rgba(255, 178, 148, 0.35);
+}
+
+.wv-touch-stick-sprint-ring {
+  position: absolute;
+  width: 82%;
+  height: 82%;
+  border-radius: 50%;
+  border: 1px dashed rgba(235, 222, 190, 0.28);
+  pointer-events: none;
+}
+
+.wv-touch-stick-knob {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #f5e8c8 0%, #cdb584 72%, #8e754a 100%);
+  border: 2px solid #2b2116;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.wv-touch-stick.sprinting .wv-touch-stick-knob {
+  background: radial-gradient(circle at 35% 30%, #ffd5c2 0%, #e86b42 75%, #8f2213 100%);
+}
+
+.wv-touch-actions {
+  position: fixed;
+  right: calc(env(safe-area-inset-right, 0px) + 14px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  display: grid;
+  grid-template-columns: repeat(2, 70px);
+  grid-template-rows: 46px 54px;
+  gap: 8px;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.wv-touch-btn {
+  font-family: inherit;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  background: rgba(20, 18, 15, 0.78);
+  color: #f3e6c6;
+  border: 1.5px solid rgba(226, 202, 148, 0.62);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.wv-touch-btn.pressed {
+  transform: scale(0.95);
+  background: rgba(235, 222, 190, 0.92);
+  color: #1f1913;
+  border-color: #fff3d2;
+}
+
+.wv-touch-btn.wv-touch-use {
+  background: rgba(158, 27, 27, 0.82);
+  border-color: #f0b97a;
+  color: #fff5df;
+}
+
+.wv-touch-btn.wv-touch-use.ready {
+  background: rgba(34, 134, 72, 0.92);
+  border-color: #b7f5cc;
+  box-shadow: 0 0 14px rgba(56, 214, 114, 0.55);
+}
+
+.wv-touch-btn.wv-touch-item {
+  background: rgba(235, 222, 190, 0.88);
+  color: #1f1913;
+  border-color: #594630;
+}
+
+.wv-touch-btn.wv-touch-crouch.active {
+  background: rgba(54, 128, 110, 0.9);
+  border-color: #9bf2d8;
+  color: #ffffff;
+}
+
+.wv-touch-btn.wv-touch-flash.alert {
+  background: rgba(196, 36, 36, 0.92);
+  border-color: #ffb3a7;
+  animation: wv-blink 0.55s infinite alternate;
+}
+
+.wv-touch-btn.wv-touch-pause {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  right: calc(env(safe-area-inset-right, 0px) + 10px);
+  width: 68px;
+  height: 32px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+}
+
+/* Portrait / touch-device HUD ergonomics (desktop remains 100% untouched) */
+body.wv-touch-ui .wv-util-strip {
+  display: none;
+}
+
+body.wv-touch-ui .wv-ticket {
+  top: calc(env(safe-area-inset-top, 0px) + 48px);
+  left: calc(env(safe-area-inset-left, 0px) + 10px);
+  min-width: 0;
+  width: min(196px, calc(56vw - 12px));
+  padding: 6px 8px;
+}
+
+body.wv-touch-ui .wv-ticket-header {
+  font-size: 9px;
+  gap: 6px;
+  padding-bottom: 3px;
+  margin-bottom: 4px;
+}
+
+body.wv-touch-ui .wv-fuse-label {
+  font-size: 11px;
+}
+
+body.wv-touch-ui .wv-pip {
+  width: 11px;
+  height: 8px;
+}
+
+body.wv-touch-ui .wv-score-line {
+  margin-top: 4px;
+  font-size: 10px;
+}
+
+body.wv-touch-ui .wv-objective-hint {
+  margin-top: 3px;
+  font-size: 9.5px;
+  line-height: 1.25;
+}
+
+body.wv-touch-ui .wv-gauges {
+  top: calc(env(safe-area-inset-top, 0px) + 48px);
+  right: calc(env(safe-area-inset-right, 0px) + 10px);
+  bottom: auto;
+  left: auto;
+  min-width: 0;
+  width: min(136px, calc(40vw - 12px));
+  padding: 6px 8px;
+}
+
+body.wv-touch-ui .wv-gauge-row {
+  margin-bottom: 5px;
+}
+
+body.wv-touch-ui .wv-gauge-top {
+  font-size: 9px;
+  gap: 4px;
+}
+
+body.wv-touch-ui .wv-bar-track {
+  height: 7px;
+}
+
+body.wv-touch-ui .wv-smack-alert {
+  margin-top: 4px;
+  font-size: 9px;
+}
+
+body.wv-touch-ui .wv-noise-row {
+  margin-top: 5px;
+  padding-top: 4px;
+  font-size: 9px;
+}
+
+body.wv-touch-ui .wv-weapon-card {
+  left: calc(env(safe-area-inset-left, 0px) + 10px);
+  right: calc(env(safe-area-inset-right, 0px) + 10px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 146px);
+  width: auto;
+  padding: 5px 8px;
+  pointer-events: auto;
+}
+
+body.wv-touch-ui .wv-slots {
+  margin-bottom: 4px;
+  gap: 4px;
+}
+
+body.wv-touch-ui .wv-slot {
+  padding: 4px 2px;
+  font-size: 9.5px;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+body.wv-touch-ui .wv-weapon-name {
+  font-size: 11px;
+}
+
+body.wv-touch-ui .wv-weapon-tag {
+  display: none;
+}
+
+body.wv-touch-ui .wv-interact {
+  font-size: 11.5px;
+  padding: 5px 10px;
+  max-width: 90vw;
+  white-space: normal;
+  text-align: center;
+}
+
+body.wv-touch-ui .wv-caption {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 202px);
+  max-width: 92vw;
+  font-size: 11.5px;
+  padding: 5px 10px;
+}
+
+body.wv-touch-ui .wv-comms {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 202px);
+  width: min(680px, 92vw);
+  padding: 7px 10px 8px;
+}
+
+body.wv-touch-ui .wv-comms-text {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+body.wv-touch-ui .wv-skip-btn {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 3.4vh);
+  right: calc(env(safe-area-inset-right, 0px) + 16px);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .wv-overlay {
+    padding: calc(env(safe-area-inset-top, 0px) + 12px) 12px calc(env(safe-area-inset-bottom, 0px) + 12px);
+    overflow-y: auto;
+  }
+
+  .wv-overlay.title-layout {
+    align-items: flex-end;
+    justify-content: center;
+    padding: calc(env(safe-area-inset-top, 0px) + 12px) 12px calc(env(safe-area-inset-bottom, 0px) + 28px);
+  }
+
+  .wv-maker {
+    left: calc(env(safe-area-inset-left, 0px) + 16px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
+    font-size: 11px;
+  }
+
+  .wv-folder,
+  .wv-folder.wv-folder-title {
+    padding: 14px 14px;
+    max-width: 100%;
+  }
+
+  .wv-title-meta-row {
+    margin-bottom: 8px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .wv-stamp {
+    font-size: 9.5px;
+    padding: 2px 6px;
+    letter-spacing: 0.1em;
+  }
+
+  .wv-toggle-chip {
+    font-size: 9.5px;
+    padding: 4px 7px;
+  }
+
+  .wv-title {
+    font-size: 26px;
+    margin-bottom: 4px;
+  }
+
+  .wv-subtitle {
+    font-size: 11.5px;
+    line-height: 1.35;
+    margin-bottom: 10px;
+  }
+
+  .wv-shift-grid {
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .wv-shift-btn {
+    padding: 7px 8px;
+  }
+
+  .wv-shift-name {
+    font-size: 11px;
+  }
+
+  .wv-shift-desc {
+    font-size: 10px;
+    line-height: 1.25;
+  }
+
+  .wv-controls-box {
+    padding: 6px 8px;
+    font-size: 10px;
+    line-height: 1.35;
+    margin-bottom: 10px;
+  }
+
+  .wv-primary-btn {
+    padding: 11px 14px;
+    font-size: 14px;
+  }
+
+  .wv-secondary-btn {
+    padding: 9px 10px;
+    font-size: 11px;
+  }
+
+  .wv-btn-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .wv-chapter-title {
+    font-size: 28px;
+    letter-spacing: 0.14em;
+  }
 }
