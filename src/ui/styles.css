@@ -1269,12 +1269,23 @@ body.wv-touch-ui .wv-skip-btn {
 
 @media (hover: none) and (pointer: coarse) {
   .wv-overlay {
+    /* The cards centre with margins: a flex-aligned card taller than the screen loses its top for good */
+    align-items: flex-start;
     padding: calc(env(safe-area-inset-top, 0px) + 12px) 12px calc(env(safe-area-inset-bottom, 0px) + 12px);
     overflow-y: auto;
   }
 
+  .wv-folder {
+    margin-block: auto;
+  }
+
+  /* Low on a tall phone, so the picture shows above it. With no room to spare it starts at the top. */
+  .wv-folder.wv-folder-title {
+    margin-bottom: 0;
+  }
+
   .wv-overlay.title-layout {
-    align-items: flex-end;
+    align-items: flex-start;
     justify-content: center;
     padding: calc(env(safe-area-inset-top, 0px) + 12px) 12px calc(env(safe-area-inset-bottom, 0px) + 28px);
   }
@@ -1362,5 +1373,47 @@ body.wv-touch-ui .wv-skip-btn {
   .wv-chapter-title {
     font-size: 28px;
     letter-spacing: 0.14em;
+  }
+}
+
+/* Phones on their side, and the small box the arcade gives a game on a phone */
+@media (hover: none) and (pointer: coarse) and (max-height: 480px) {
+  .wv-overlay.title-layout {
+    padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px calc(env(safe-area-inset-bottom, 0px) + 24px);
+  }
+
+  body.wv-touch-ui .wv-folder.wv-folder-title {
+    max-width: min(100%, 700px);
+    padding: 10px 14px;
+  }
+
+  .wv-folder-title .wv-title-meta-row {
+    margin-bottom: 4px;
+  }
+
+  .wv-folder-title .wv-title {
+    font-size: 24px;
+    margin-bottom: 2px;
+  }
+
+  .wv-folder-title .wv-subtitle,
+  .wv-folder-title .wv-shift-grid,
+  .wv-folder-title .wv-controls-box {
+    margin-bottom: 7px;
+  }
+
+  .wv-folder-title .wv-shift-btn,
+  .wv-folder-title .wv-controls-box {
+    padding: 5px 8px;
+  }
+}
+
+/* The small box only has room for the name, the chapters and the start button */
+@media (hover: none) and (pointer: coarse) and (max-height: 300px) {
+  .wv-folder-title .wv-stamp,
+  .wv-folder-title .wv-subtitle,
+  .wv-folder-title .wv-shift-desc,
+  .wv-folder-title .wv-controls-box {
+    display: none;
   }
 }
