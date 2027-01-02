@@ -11,7 +11,12 @@ import {
   type ArchiveBounceController,
 } from './render/archive-bounce.ts';
 import { buildArchiveBounceScene } from './render/archive-bounce-scene.ts';
-import { applyCyclesLightmapsToArchive, loadCyclesLightMaps } from './render/lightmap-material.ts';
+import {
+  applyCyclesLightmapsToArchive,
+  freezeStaticTransforms,
+  loadCyclesLightMaps,
+  mergeStaticArchiveGeometry,
+} from './render/lightmap-material.ts';
 import {
   detectIsPhone,
   getShadowMapSize,
@@ -20,6 +25,7 @@ import {
   setCameraFovIfChanged,
 } from './render/mobile-tier.ts';
 import { MonsterVisualRig } from './render/monster-rig.ts';
+import { clearPbrTextureCache } from './render/pbr-textures.ts';
 import { createHorrorPostPipeline } from './render/post-pipeline.ts';
 import {
   createRenderLoopController,
@@ -49,6 +55,30 @@ function getArchiveZoneName(x: number, z: number): string {
 
 async function boot(): Promise<void> {
   const app = document.getElementById('app')!;
+
+  // Start network downloads immediately (before first-paint RAF & synchronous procedural PBR generation!)
+  // so manifest, GLBs, HDR, and chained Cycles lightmaps stream in parallel instead of waterfalling.
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath('./draco/');
+  const gltfLoader = new GLTFLoader();
+  gltfLoader.setDRACOLoader(dracoLoader);
+
+  const manifestPromise: Promise<ArchiveManifest> = fetch('./archive_manifest.json').then((res) => {
+    if (!res.ok) throw new Error(`archive_manifest.json HTTP ${res.status}`);
+    return res.json() as Promise<ArchiveManifest>;
+  });
+  const archiveGlbPromise = gltfLoader.loadAsync('./models/archive.glb');
+  const libGlbPromise = gltfLoader.loadAsync('./models/librarian.glb');
+  const garyGlbPromise = gltfLoader.loadAsync('./models/gary.glb');
+  const lightmapsPromise = manifestPromise.then((manifest) => loadCyclesLightMaps(manifest, 8));
+
+  // Prevent unhandled rejection noise while synchronous setup runs; real errors are awaited in try/catch below.
+  const suppressEarlyRejection = () => {};
+  manifestPromise.catch(suppressEarlyRejection);
+  archiveGlbPromise.catch(suppressEarlyRejection);
+  libGlbPromise.catch(suppressEarlyRejection);
+  garyGlbPromise.catch(suppressEarlyRejection);
+  lightmapsPromise.catch(suppressEarlyRejection);
 
   // 0. Mount title HUD immediately & yield one paint frame so first-paint NEVER sits blank while WebGL/textures init!
   const sim = new WarrantyVoidSim(LAYOUT, 'librarian');
@@ -104,8 +134,11 @@ async function boot(): Promise<void> {
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
   // 1. Renderer (WebGL2 + PCF Shadows + AgX Horror Finishing Pass)
+  // 100% of frames render through EffectComposer's depth-backed render target, so drop unused default depth/stencil!
   const renderer = new THREE.WebGLRenderer({
     antialias: false,
+    depth: false,
+    stencil: false,
     powerPreference: 'high-performance',
   });
   // Detect software CPU rasterizers (SwiftShader/llvmpipe) to auto-select smooth lightweight render tier
@@ -113,6 +146,12 @@ async function boot(): Promise<void> {
   const dbgExt = gl.getExtension('WEBGL_debug_renderer_info');
   const glVendorStr = dbgExt ? String(gl.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
   const isSoftwareGl = /swiftshader|llvmpipe|software|mesa offscreen/i.test(glVendorStr);
+  // Start HDR fetch right after software-GL check (still before synchronous PBR texture generation) so
+  // hardware GPUs stream HDR in parallel while SwiftShader/llvmpipe skips downloading it altogether.
+  const envHdrPromise: Promise<THREE.DataTexture | null> = isSoftwareGl
+    ? Promise.resolve(null)
+    : new HDRLoader().loadAsync('./hdr/env_archive.hdr');
+  envHdrPromise.catch(suppressEarlyRejection);
   const isPhone = detectIsPhone();
   const computePixelRatio = () => getTargetPixelRatio(window.devicePixelRatio || 1, isPhone, isSoftwareGl);
   const initialPixelRatio = computePixelRatio();
@@ -238,6 +277,7 @@ async function boot(): Promise<void> {
       envRT?.dispose();
       envRT = null;
       disposeSceneResources(scene);
+      clearPbrTextureCache();
       disposeRendererAndContext(renderer);
     },
   });
@@ -298,6 +338,7 @@ async function boot(): Promise<void> {
 
   startShift = (kind: MonsterKind, withIntro = false) => {
     if (!assetsReady) return;
+    audio.setActiveChapter(kind);
     audio.ensureStarted();
     audio.stopHoldMusic();
     audio.stopVoice(false);
@@ -750,30 +791,36 @@ async function boot(): Promise<void> {
     });
   }
 
-  // 5. Async Load Cycles-Baked Archive GLB + 3 Lightmaps + Specular HDR + Nightmare Monsters + 24 ElevenLabs Horror SFX!
-  try {
-    const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('./draco/');
-    const gltfLoader = new GLTFLoader();
-    gltfLoader.setDRACOLoader(dracoLoader);
+  const disposePreloadedAssets = () => {
+    dracoLoader.dispose();
+    void envHdrPromise.then((hdr) => hdr?.dispose()).catch(suppressEarlyRejection);
+    void lightmapsPromise
+      .then((lms) => {
+        for (const tex of Object.values(lms)) tex.dispose();
+      })
+      .catch(suppressEarlyRejection);
+    void archiveGlbPromise.then((g) => disposeSceneResources(g.scene)).catch(suppressEarlyRejection);
+    void libGlbPromise.then((g) => disposeSceneResources(g.scene)).catch(suppressEarlyRejection);
+    void garyGlbPromise.then((g) => disposeSceneResources(g.scene)).catch(suppressEarlyRejection);
+  };
 
+  // 5. Await pre-started Cycles-Baked Archive GLB + 3 Lightmaps + Specular HDR + Nightmare Monsters!
+  try {
     hud.setReady(false, 'LOADING ARCHIVE...');
-    const manifestRes = await fetch('./archive_manifest.json');
-    const manifest = (await manifestRes.json()) as ArchiveManifest;
+    const manifest = await manifestPromise;
     if (lifecycle.isDisposed()) {
-      dracoLoader.dispose();
+      disposePreloadedAssets();
       return;
     }
     if (!isSoftwareGl) {
       bounce = createArchiveBounceController(buildArchiveBounceScene(LAYOUT, manifest.lampBulbs));
     }
 
-    const envPromise = isSoftwareGl ? Promise.resolve(null) : new HDRLoader().loadAsync('./hdr/env_archive.hdr');
     const [archiveGltf, lightmaps, envHdr] = await Promise.all([
-      gltfLoader.loadAsync('./models/archive.glb'),
-      loadCyclesLightMaps(manifest, renderer.capabilities.getMaxAnisotropy()),
-      envPromise,
-      monsterRig.load(gltfLoader),
+      archiveGlbPromise,
+      lightmapsPromise,
+      envHdrPromise,
+      monsterRig.load(gltfLoader, { libGltf: libGlbPromise, garyGltf: garyGlbPromise }),
     ]);
     if (lifecycle.isDisposed()) {
       envHdr?.dispose();
@@ -785,7 +832,11 @@ async function boot(): Promise<void> {
       disposeSceneResources(monsterRig.group);
       return;
     }
-    // Stream all 28 ElevenLabs horror/ambient SFX & 13 voiceovers right after 3D visual assets land (zero boot contention!)
+    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    for (const tex of Object.values(lightmaps)) {
+      tex.anisotropy = maxAniso;
+    }
+    // Stream ElevenLabs horror/ambient SFX & voiceovers right after 3D visual assets land (zero boot contention!)
     void audio.preloadBuffers();
     audio.preloadVoiceBuffers();
 
@@ -802,6 +853,9 @@ async function boot(): Promise<void> {
     if (!isSoftwareGl) {
       applyArchiveLightmapBounce(archiveGltf.scene);
     }
+    // Run static archive geometry merge AFTER name-based lightmap and bounce passes!
+    mergeStaticArchiveGeometry(archiveGltf.scene);
+    freezeStaticTransforms(archiveGltf.scene);
     exitSignMat = refs.exitSignMat;
     lampBulbs = refs.lampBulbs;
     scene.add(archiveGltf.scene);
@@ -812,6 +866,7 @@ async function boot(): Promise<void> {
     assetsReady = true;
     hud.setReady(true);
   } catch (err) {
+    disposePreloadedAssets();
     bounce?.dispose();
     bounce = null;
     console.error('[WARRANTY VOID] Asset load failed:', err);

@@ -886,7 +886,15 @@ export class WarrantyVoidSim {
   }
 
   private stepConfettiZones(): void {
-    this.confettiZones = this.confettiZones.filter((z) => z.expiresAt > this.time);
+    let write = 0;
+    for (let i = 0; i < this.confettiZones.length; i++) {
+      const z = this.confettiZones[i];
+      if (z.expiresAt > this.time) {
+        if (write !== i) this.confettiZones[write] = z;
+        write++;
+      }
+    }
+    this.confettiZones.length = write;
   }
 
   isPointObservedByPlayer(tx: number, tz: number, maxRange: number): boolean {

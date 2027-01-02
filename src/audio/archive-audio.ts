@@ -61,6 +61,45 @@ const ELEVENLABS_SFX = {
 
 export type SfxKey = keyof typeof ELEVENLABS_SFX;
 
+const MAX_SFX_FETCH_CONCURRENCY = 4;
+const MAX_SFX_DECODE_CONCURRENCY = 3;
+
+const LOOPING_BED_KEYS: readonly SfxKey[] = ['ambience', 'rainAmbience', 'heartbeat', 'breath'];
+const LOOPING_BED_SET = new Set<SfxKey>(LOOPING_BED_KEYS);
+const SHARED_CORE_SFX_KEYS: readonly SfxKey[] = [
+  'radioSquelch',
+  'tapeClick',
+  'thunder',
+  'lightBuzz',
+  'spotSting',
+  'neckCrack',
+  'fuseSpark',
+  'jumpscare',
+  'blackout',
+  'shutterGrind',
+  'shutterKlaxon',
+  'gasp',
+];
+const LIBRARIAN_SFX_KEYS: readonly SfxKey[] = ['shush1', 'shush2', 'stepStalk', 'stepSprint'];
+const GARY_SFX_KEYS: readonly SfxKey[] = [
+  'garyJointPop',
+  'garyAppearSub',
+  'garyVanish',
+  'garyScrape',
+  'garyExcuse',
+  'garyWhisperBehind',
+  'garyDistantClatter',
+];
+const AMBIENT_FOLEY_KEYS: readonly SfxKey[] = [
+  'creak1',
+  'creak2',
+  'woodScratch',
+  'whisperDark',
+  'phantomBehind',
+  'bookSlam',
+  'crawlScrape',
+];
+
 export class ArchiveAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -85,6 +124,10 @@ export class ArchiveAudioEngine {
   private preloadPromise: Promise<void> | null = null;
   private voicePreloadStarted = false;
   private decodingStarted = false;
+  private activeDecodeCount = 0;
+  private readonly voiceDecodeWaiters: Array<(granted: boolean) => void> = [];
+  private activeChapter: 'librarian' | 'gary' = 'librarian';
+  private disposeGeneration = 0;
 
   private activeVoice: {
     id: VoiceLineId;
@@ -113,46 +156,162 @@ export class ArchiveAudioEngine {
   private holdMusicInterval: number | null = null;
   private holdStep = 0;
 
-  /** Pre-fetch all 19 ElevenLabs horror MP3s during startup while the GLB streams. */
+  /** Hints which chapter's SFX should decode first when AudioContext unlocks. */
+  setActiveChapter(chapter: 'librarian' | 'gary'): void {
+    this.activeChapter = chapter;
+  }
+
+  private getPriorityOrderedSfxKeys(): SfxKey[] {
+    const primaryChapter = this.activeChapter === 'gary' ? GARY_SFX_KEYS : LIBRARIAN_SFX_KEYS;
+    const secondaryChapter = this.activeChapter === 'gary' ? LIBRARIAN_SFX_KEYS : GARY_SFX_KEYS;
+    const seen = new Set<SfxKey>();
+    const out: SfxKey[] = [];
+    const pushList = (list: readonly SfxKey[]) => {
+      for (const k of list) {
+        if (!seen.has(k)) {
+          seen.add(k);
+          out.push(k);
+        }
+      }
+    };
+    pushList(LOOPING_BED_KEYS);
+    pushList(SHARED_CORE_SFX_KEYS);
+    pushList(primaryChapter);
+    pushList(AMBIENT_FOLEY_KEYS);
+    pushList(secondaryChapter);
+    // Ensure any newly added ELEVENLABS_SFX key is always included
+    for (const k of Object.keys(ELEVENLABS_SFX) as SfxKey[]) {
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(k);
+      }
+    }
+    return out;
+  }
+
+  /** Pre-fetch ElevenLabs horror MP3s with bounded concurrency (4) in priority order. */
   preloadBuffers(): Promise<void> {
     if (this.preloadPromise) return this.preloadPromise;
-    const entries = Object.entries(ELEVENLABS_SFX) as Array<[SfxKey, string]>;
-    this.preloadPromise = Promise.all(
-      entries.map(async ([key, url]) => {
+    const gen = this.disposeGeneration;
+    const orderedKeys = this.getPriorityOrderedSfxKeys();
+    let cursor = 0;
+
+    const runWorker = async (): Promise<void> => {
+      while (cursor < orderedKeys.length) {
+        if (this.disposeGeneration !== gen) return;
+        const key = orderedKeys[cursor++];
+        if (this.rawBuffers.has(key) || this.decodedBuffers.has(key)) continue;
         try {
-          const res = await fetch(url);
-          if (!res.ok) return;
+          const res = await fetch(ELEVENLABS_SFX[key]);
+          if (!res.ok || this.disposeGeneration !== gen) continue;
           const ab = await res.arrayBuffer();
+          if (this.disposeGeneration !== gen) return;
           this.rawBuffers.set(key, ab);
+          if (this.ctx) {
+            this.pumpDecodeQueue();
+          }
         } catch {
           // Offline / headless fallback handled cleanly by procedural backup
         }
-      }),
-    ).then(() => {
-      if (this.ctx) {
-        void this.decodeAllBuffers();
+      }
+    };
+
+    const workerCount = Math.min(MAX_SFX_FETCH_CONCURRENCY, orderedKeys.length);
+    const workers: Array<Promise<void>> = [];
+    for (let i = 0; i < workerCount; i++) {
+      workers.push(runWorker());
+    }
+    this.preloadPromise = Promise.all(workers).then(() => {
+      if (this.ctx && this.disposeGeneration === gen) {
+        this.pumpDecodeQueue();
       }
     });
     return this.preloadPromise;
   }
 
-  private async decodeAllBuffers(): Promise<void> {
-    if (!this.ctx || this.decodingStarted) return;
-    this.decodingStarted = true;
+  private pickNextRawDecodeKey(): SfxKey | null {
+    if (this.rawBuffers.size === 0) return null;
+    for (const key of this.getPriorityOrderedSfxKeys()) {
+      if (this.rawBuffers.has(key)) return key;
+    }
+    const first = this.rawBuffers.keys().next();
+    return first.done ? null : first.value;
+  }
+
+  private acquireVoiceDecodeSlot(ctx: AudioContext, gen: number): Promise<boolean> {
+    if (this.ctx !== ctx || this.disposeGeneration !== gen) {
+      return Promise.resolve(false);
+    }
+    if (this.activeDecodeCount < MAX_SFX_DECODE_CONCURRENCY) {
+      this.activeDecodeCount += 1;
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolve) => {
+      this.voiceDecodeWaiters.push(resolve);
+    });
+  }
+
+  private releaseDecodeSlot(ctx: AudioContext, gen: number): void {
+    this.activeDecodeCount = Math.max(0, this.activeDecodeCount - 1);
+    if (this.ctx !== ctx || this.disposeGeneration !== gen) return;
+    // Prioritize urgent voice decodes ahead of background SFX decodes (reserving slot synchronously!)
+    while (this.activeDecodeCount < MAX_SFX_DECODE_CONCURRENCY && this.voiceDecodeWaiters.length > 0) {
+      const next = this.voiceDecodeWaiters.shift();
+      if (next) {
+        this.activeDecodeCount += 1;
+        next(true);
+      }
+    }
+    if (this.rawBuffers.size > 0) {
+      this.pumpDecodeQueue();
+    } else if (this.activeDecodeCount === 0) {
+      this.startLoopingBeds();
+    }
+  }
+
+  private pumpDecodeQueue(): void {
     const ctx = this.ctx;
-    const entries = Array.from(this.rawBuffers.entries());
-    await Promise.all(
-      entries.map(async ([key, ab]) => {
+    if (!ctx) return;
+    const gen = this.disposeGeneration;
+
+    while (this.activeDecodeCount < MAX_SFX_DECODE_CONCURRENCY) {
+      if (this.voiceDecodeWaiters.length > 0) {
+        const nextVoice = this.voiceDecodeWaiters.shift();
+        if (nextVoice) {
+          this.activeDecodeCount += 1;
+          nextVoice(true);
+        }
+        continue;
+      }
+      const key = this.pickNextRawDecodeKey();
+      if (!key) break;
+      const ab = this.rawBuffers.get(key);
+      this.rawBuffers.delete(key);
+      if (!ab) continue;
+
+      this.decodingStarted = true;
+      this.activeDecodeCount += 1;
+      void (async () => {
         try {
-          // Clone buffer slice so AudioContext can detach safely
-          const decoded = await ctx.decodeAudioData(ab.slice(0));
-          this.decodedBuffers.set(key, decoded);
+          // Pass raw ArrayBuffer directly (no .slice(0) copy) and evict immediately from rawBuffers
+          const decoded = await ctx.decodeAudioData(ab);
+          if (this.ctx === ctx && this.disposeGeneration === gen) {
+            this.decodedBuffers.set(key, decoded);
+            if (LOOPING_BED_SET.has(key)) {
+              this.startLoopingBeds();
+            }
+          }
         } catch {
           // Ignore malformed audio in headless environments
+        } finally {
+          this.releaseDecodeSlot(ctx, gen);
         }
-      }),
-    );
-    this.startLoopingBeds();
+      })();
+    }
+  }
+
+  private decodeAllBuffers(): void {
+    this.pumpDecodeQueue();
   }
 
   private startLoopingBeds(): void {
@@ -207,8 +366,8 @@ export class ArchiveAudioEngine {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
-      if (!this.decodingStarted && this.rawBuffers.size > 0) {
-        void this.decodeAllBuffers();
+      if (this.rawBuffers.size > 0) {
+        this.pumpDecodeQueue();
       } else {
         this.startLoopingBeds();
       }
@@ -364,7 +523,7 @@ export class ArchiveAudioEngine {
     }
 
     this.started = true;
-    void this.decodeAllBuffers();
+    this.decodeAllBuffers();
   }
 
   suspend(): void {
@@ -499,6 +658,7 @@ export class ArchiveAudioEngine {
   preloadVoiceBuffers(): void {
     if (this.voicePreloadStarted) return;
     this.voicePreloadStarted = true;
+    const gen = this.disposeGeneration;
     // Prioritize intro briefings first, then remaining story calls & tapes sequentially in small batches
     const ordered: VoiceLineId[] = [
       'mara_intro_librarian',
@@ -522,13 +682,17 @@ export class ArchiveAudioEngine {
     let cursor = 0;
     const runWorker = async () => {
       while (cursor < ordered.length) {
+        if (this.disposeGeneration !== gen) return;
         const id = ordered[cursor++];
         if (this.rawVoiceBuffers.has(id) || this.decodedVoiceBuffers.has(id)) continue;
         try {
           const res = await fetch(VOICE_LINES[id].url);
-          if (!res.ok) continue;
+          if (!res.ok || this.disposeGeneration !== gen) continue;
           const ab = await res.arrayBuffer();
-          this.rawVoiceBuffers.set(id, ab);
+          if (this.disposeGeneration !== gen) return;
+          if (!this.decodedVoiceBuffers.has(id)) {
+            this.rawVoiceBuffers.set(id, ab);
+          }
         } catch {
           // Non-fatal offline fallback — subtitles still run cleanly!
         }
@@ -538,23 +702,35 @@ export class ArchiveAudioEngine {
   }
 
   private async ensureVoiceDecoded(id: VoiceLineId): Promise<AudioBuffer | null> {
-    if (!this.ctx) return null;
+    const ctx = this.ctx;
+    if (!ctx) return null;
     const existing = this.decodedVoiceBuffers.get(id);
     if (existing) return existing;
     const pending = this.inflightVoices.get(id);
     if (pending) return pending;
 
+    const gen = this.disposeGeneration;
     const task = (async () => {
       try {
         let raw = this.rawVoiceBuffers.get(id);
-        if (!raw) {
+        if (raw) {
+          this.rawVoiceBuffers.delete(id);
+        } else {
           const res = await fetch(VOICE_LINES[id].url);
-          if (!res.ok) return null;
+          if (!res.ok || this.ctx !== ctx || this.disposeGeneration !== gen) return null;
           raw = await res.arrayBuffer();
-          this.rawVoiceBuffers.set(id, raw);
         }
-        if (!this.ctx) return null;
-        const decoded = await this.ctx.decodeAudioData(raw.slice(0));
+        const granted = await this.acquireVoiceDecodeSlot(ctx, gen);
+        if (!granted) return null;
+        let decoded: AudioBuffer;
+        try {
+          if (this.ctx !== ctx || this.disposeGeneration !== gen) return null;
+          // Pass raw ArrayBuffer directly (no .slice(0) copy) and keep rawVoiceBuffers evicted
+          decoded = await ctx.decodeAudioData(raw);
+        } finally {
+          this.releaseDecodeSlot(ctx, gen);
+        }
+        if (this.ctx !== ctx || this.disposeGeneration !== gen) return null;
         this.decodedVoiceBuffers.set(id, decoded);
         return decoded;
       } catch {
@@ -1393,8 +1569,28 @@ export class ArchiveAudioEngine {
   }
 
   dispose(): void {
+    this.disposeGeneration += 1;
     this.stopVoice(false);
     this.stopHoldMusic();
+    this.voiceQueue.length = 0;
+    this.rawBuffers.clear();
+    this.decodedBuffers.clear();
+    this.rawVoiceBuffers.clear();
+    this.decodedVoiceBuffers.clear();
+    this.inflightVoices.clear();
+    this.noiseBuffer = null;
+    this.preloadPromise = null;
+    this.voicePreloadStarted = false;
+    this.decodingStarted = false;
+    this.activeDecodeCount = 0;
+    while (this.voiceDecodeWaiters.length > 0) {
+      this.voiceDecodeWaiters.shift()?.(false);
+    }
+    this.started = false;
+    this.ambienceStarted = false;
+    this.rainStarted = false;
+    this.heartbeatStarted = false;
+    this.breathStarted = false;
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

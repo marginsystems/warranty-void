@@ -3,8 +3,10 @@ import { REMIX } from '../remix.config.ts';
 import type { PlayerSimState } from '../sim/game-sim.ts';
 import type { WeaponId } from '../sim/types.ts';
 import { applyArchiveDynamicBounce } from './archive-bounce.ts';
+import { freezeStaticTransforms, mergeStaticMeshesByMaterial } from './lightmap-material.ts';
 import { DESKTOP_SHADOW_MAP_SIZE } from './mobile-tier.ts';
 import {
+  canvasToDataTexture,
   createBluedSteelPbr,
   createDudGrenadePbr,
   createKnurledMetalPbr,
@@ -38,6 +40,7 @@ export class FirstPersonViewmodels {
 
   // Individual weapon groups & dynamic subparts
   private readonly weaponGroups: Record<WeaponId, THREE.Group>;
+  private readonly weaponEntries: ReadonlyArray<readonly [WeaponId, THREE.Group]>;
   private readonly flagRodGroup = new THREE.Group();
   private readonly flagFrontGeo: THREE.PlaneGeometry;
   private readonly flagBackGeo: THREE.PlaneGeometry;
@@ -322,8 +325,7 @@ export class FirstPersonViewmodels {
       gCtx.arc(128 + Math.cos(a) * rad, 128 + Math.sin(a) * rad, 8 + (i % 4) * 5, 0, Math.PI * 2);
       gCtx.fill();
     }
-    const goboTex = new THREE.CanvasTexture(goboCanvas);
-    goboTex.colorSpace = THREE.SRGBColorSpace;
+    const goboTex = canvasToDataTexture(goboCanvas, gCtx, true, 1, 1, true);
 
     // Tight, claustrophobic high-contrast soft-shadow horror SpotLight! (512px on phones, 1024px on desktop)
     const safeShadowSize =
@@ -369,14 +371,39 @@ export class FirstPersonViewmodels {
       rubber_chicken: chicken,
       dud_grenade: grenade.group,
     };
+    this.weaponEntries = [
+      ['flag_pistol', pistol.group],
+      ['confetti_shotgun', shotgun],
+      ['rubber_chicken', chicken],
+      ['dud_grenade', grenade.group],
+    ];
 
-    for (const g of Object.values(this.weaponGroups)) {
-      this.rightHand.add(g);
+    for (const [, grp] of this.weaponEntries) {
+      this.rightHand.add(grp);
     }
     this.rightHand.position.set(0.28, -0.22, -0.46);
     if (!lowPowerSoftwareGl) {
       applyArchiveDynamicBounce(this.root, { excludeNames: ['Viewmodel_Filament'] });
     }
+
+    // Freeze static child meshes & fixed camera-attached lights while keeping dynamic rig nodes auto-updating
+    const dynamicNodes = new Set<THREE.Object3D>([
+      this.leftHand,
+      this.rightHand,
+      this.spotTarget,
+      this.flagRodGroup,
+      this.chickenNeckGroup,
+      this.grenadeRing,
+    ]);
+    freezeStaticTransforms(this.root, dynamicNodes);
+    this.root.matrixWorldNeedsUpdate = true;
+
+    this.spotLight.updateMatrix();
+    this.spotLight.matrixAutoUpdate = false;
+    this.spotLight.matrixWorldNeedsUpdate = true;
+    this.fillLight.updateMatrix();
+    this.fillLight.matrixAutoUpdate = false;
+    this.fillLight.matrixWorldNeedsUpdate = true;
   }
 
   private buildFlagPistol(
@@ -384,7 +411,7 @@ export class FirstPersonViewmodels {
     matWalnut: THREE.MeshStandardMaterial,
     matBrass: THREE.MeshStandardMaterial,
     matChrome: THREE.MeshStandardMaterial,
-    flagPbr: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture },
+    flagPbr: { map: THREE.Texture; bumpMap: THREE.Texture },
   ): { group: THREE.Group; frontGeo: THREE.PlaneGeometry; backGeo: THREE.PlaneGeometry; baseZ: Float32Array } {
     const g = new THREE.Group();
 
@@ -536,18 +563,23 @@ export class FirstPersonViewmodels {
     g.add(beadSight);
 
     // Frayed metallic foil & colorful paper confetti strips visibly peeking out of BOTH twin muzzles!!
-    // (Replaces the flat pink muzzle block with unmistakable comedy-horror craftsmanship!)
+    // Reuse 6 shared foil materials and merge strips per color into 6 meshes instead of 14!
     const foilColors = [0xff3b9a, 0xffe433, 0x3be6ff, 0x5cff68, 0xff7038, 0xc96aff];
+    const foilMats = foilColors.map(
+      (color) =>
+        new THREE.MeshStandardMaterial({
+          color,
+          roughness: 0.22,
+          metalness: 0.55,
+          side: THREE.DoubleSide,
+        }),
+    );
+    const foilGroup = new THREE.Group();
     for (let bi = 0; bi < 2; bi++) {
       const bx = bi === 0 ? -0.0215 : 0.0215;
       for (let fi = 0; fi < 7; fi++) {
         const ang = (fi / 7) * Math.PI * 2 + bi * 0.5;
-        const cMat = new THREE.MeshStandardMaterial({
-          color: foilColors[(fi + bi * 3) % foilColors.length],
-          roughness: 0.22,
-          metalness: 0.55,
-          side: THREE.DoubleSide,
-        });
+        const cMat = foilMats[(fi + bi * 3) % foilMats.length];
         const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.011, 0.036), cMat);
         strip.position.set(
           bx + Math.cos(ang) * 0.010,
@@ -559,8 +591,12 @@ export class FirstPersonViewmodels {
           ang + 0.4,
           Math.sin(ang) * 0.5,
         );
-        g.add(strip);
+        foilGroup.add(strip);
       }
+    }
+    mergeStaticMeshesByMaterial(foilGroup);
+    for (const child of [...foilGroup.children]) {
+      g.add(child);
     }
 
     // Contoured weathered walnut forend grip with brass barrel band
@@ -613,9 +649,9 @@ export class FirstPersonViewmodels {
   }
 
   private buildRubberChicken(latexPbr: {
-    map: THREE.CanvasTexture;
-    bumpMap: THREE.CanvasTexture;
-    roughnessMap?: THREE.CanvasTexture;
+    map: THREE.Texture;
+    bumpMap: THREE.Texture;
+    roughnessMap?: THREE.Texture;
   }): THREE.Group {
     const g = new THREE.Group();
     const matLatex = new THREE.MeshStandardMaterial({
@@ -711,7 +747,7 @@ export class FirstPersonViewmodels {
   }
 
   private buildDudGrenade(
-    grenadePbr: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture },
+    grenadePbr: { map: THREE.Texture; bumpMap: THREE.Texture },
     matBrass: THREE.MeshStandardMaterial,
     matSteel: THREE.MeshStandardMaterial,
   ): { group: THREE.Group; pullRing: THREE.Mesh } {
@@ -824,7 +860,8 @@ export class FirstPersonViewmodels {
     // -------------------------------------------------------------
     // UPDATE EQUIPPED BROKEN WEAPON RIG
     // -------------------------------------------------------------
-    for (const [id, grp] of Object.entries(this.weaponGroups) as Array<[WeaponId, THREE.Group]>) {
+    for (let i = 0; i < this.weaponEntries.length; i++) {
+      const [id, grp] = this.weaponEntries[i];
       if (id === 'rubber_chicken') {
         grp.visible = player.equippedWeapon === id && player.hasChicken;
       } else if (id === 'dud_grenade') {
@@ -854,12 +891,12 @@ export class FirstPersonViewmodels {
       -recoil * 0.12 - drawDip * 0.14,
     );
 
-    // Flag Pistol smooth spring-out + cloth vertex-wave ripple!
+    // Flag Pistol smooth spring-out + cloth vertex-wave ripple (skipped whenever holstered or hidden!)
     const targetExt = player.flagExtended ? 1.0 : 0.0;
     this.flagExtendSmooth += (targetExt - this.flagExtendSmooth) * Math.min(1, dt * 16.0);
     this.flagRodGroup.visible = this.flagExtendSmooth > 0.02;
     this.flagRodGroup.scale.set(1, 1, Math.max(0.01, this.flagExtendSmooth));
-    if (this.flagExtendSmooth > 0.05) {
+    if (visible && this.weaponGroups.flag_pistol.visible && this.flagExtendSmooth > 0.05) {
       const fPos = this.flagFrontGeo.attributes.position;
       const bPos = this.flagBackGeo.attributes.position;
       for (let i = 0; i < fPos.count; i++) {

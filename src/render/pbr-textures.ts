@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { REMIX } from '../remix.config.ts';
 
 export interface PbrTextureSet {
-  map: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
-  roughnessMap?: THREE.CanvasTexture;
+  map: THREE.DataTexture;
+  bumpMap: THREE.DataTexture;
+  roughnessMap?: THREE.DataTexture;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -14,14 +14,99 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   return [c, c.getContext('2d')!];
 }
 
-function toTex(c: HTMLCanvasElement, srgb = true, repX = 1, repY = 1): THREE.CanvasTexture {
-  const tex = new THREE.CanvasTexture(c);
+function releaseCanvas(c: HTMLCanvasElement): void {
+  c.width = 0;
+  c.height = 0;
+}
+
+function configureDataTexture(
+  tex: THREE.DataTexture,
+  srgb: boolean,
+  repX: number,
+  repY: number,
+  clamp = false,
+): THREE.DataTexture {
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
+  tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.repeat.set(repX, repY);
-  tex.anisotropy = 8;
+  tex.anisotropy = clamp ? 1 : 8;
+  tex.flipY = true;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.unpackAlignment = 1;
+  tex.needsUpdate = true;
   return tex;
+}
+
+/** Extracts pixels from a 2D canvas into an RGBA DataTexture and immediately zeroes the canvas backing store. */
+export function canvasToDataTexture(
+  c: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  srgb = true,
+  repX = 1,
+  repY = 1,
+  clamp = false,
+): THREE.DataTexture {
+  const w = c.width;
+  const h = c.height;
+  const src = ctx.getImageData(0, 0, w, h).data;
+  const data = new Uint8Array(src.buffer, src.byteOffset, src.byteLength);
+  releaseCanvas(c);
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+  return configureDataTexture(tex, srgb, repX, repY, clamp);
+}
+
+/** Packs a standalone grayscale bump map into a 1-channel RedFormat DataTexture and releases the canvas. */
+function canvasToRedDataTexture(
+  c: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  repX = 1,
+  repY = 1,
+): THREE.DataTexture {
+  const w = c.width;
+  const h = c.height;
+  const src = ctx.getImageData(0, 0, w, h).data;
+  const pxCount = w * h;
+  const data = new Uint8Array(pxCount);
+  for (let i = 0; i < pxCount; i++) {
+    data[i] = src[i * 4];
+  }
+  releaseCanvas(c);
+  const tex = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
+  return configureDataTexture(tex, false, repX, repY);
+}
+
+/**
+ * Packs paired grayscale bump (R -> bumpMap.x) and roughness (G -> roughnessMap.g)
+ * into a single 2-channel RGFormat DataTexture (4x smaller than two RGBA textures)
+ * and releases both temporary canvas backing stores.
+ */
+function canvasesToRgDataTexture(
+  bc: HTMLCanvasElement,
+  bctx: CanvasRenderingContext2D,
+  rc: HTMLCanvasElement,
+  rctx: CanvasRenderingContext2D,
+  repX = 1,
+  repY = 1,
+): THREE.DataTexture {
+  const w = bc.width;
+  const h = bc.height;
+  const bSrc = bctx.getImageData(0, 0, w, h).data;
+  const rSrc = rctx.getImageData(0, 0, w, h).data;
+  const pxCount = w * h;
+  const data = new Uint8Array(pxCount * 2);
+  for (let i = 0; i < pxCount; i++) {
+    const s = i * 4;
+    const d = i * 2;
+    data[d] = bSrc[s];
+    data[d + 1] = rSrc[s + 1];
+  }
+  releaseCanvas(bc);
+  releaseCanvas(rc);
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGFormat, THREE.UnsignedByteType);
+  return configureDataTexture(tex, false, repX, repY);
 }
 
 /** Diamond-knurled anodized matte-black metal with metallic micro-scratches. */
@@ -83,10 +168,11 @@ export function createKnurledMetalPbr(): PbrTextureSet {
     rctx.stroke();
   }
 
+  const br = canvasesToRgDataTexture(bc, bctx, rc, rctx, 2, 2);
   return {
-    map: toTex(ac, true, 2, 2),
-    bumpMap: toTex(bc, false, 2, 2),
-    roughnessMap: toTex(rc, false, 2, 2),
+    map: canvasToDataTexture(ac, actx, true, 2, 2),
+    bumpMap: br,
+    roughnessMap: br,
   };
 }
 
@@ -135,10 +221,11 @@ export function createSafetyYellowHazardPbr(): PbrTextureSet {
     bctx.fillRect(x, y, r * 2.2, r);
   }
 
+  const br = canvasesToRgDataTexture(bc, bctx, rc, rctx, 1, 1);
   return {
-    map: toTex(ac, true, 1, 1),
-    bumpMap: toTex(bc, false, 1, 1),
-    roughnessMap: toTex(rc, false, 1, 1),
+    map: canvasToDataTexture(ac, actx, true, 1, 1),
+    bumpMap: br,
+    roughnessMap: br,
   };
 }
 
@@ -184,15 +271,28 @@ export function createBluedSteelPbr(): PbrTextureSet {
     rctx.stroke();
   }
 
+  const br = canvasesToRgDataTexture(bc, bctx, rc, rctx, 1, 2);
   return {
-    map: toTex(ac, true, 1, 2),
-    bumpMap: toTex(bc, false, 1, 2),
-    roughnessMap: toTex(rc, false, 1, 2),
+    map: canvasToDataTexture(ac, actx, true, 1, 2),
+    bumpMap: br,
+    roughnessMap: br,
   };
 }
 
 /** Weathered oiled walnut woodgrain for shotgun stock, forend, and revolver grip. */
 let cachedWalnutPbr: PbrTextureSet | null = null;
+
+/** Clears and disposes module-cached procedural PBR textures during renderer teardown. */
+export function clearPbrTextureCache(): void {
+  if (!cachedWalnutPbr) return;
+  const cached = cachedWalnutPbr;
+  cachedWalnutPbr = null;
+  cached.map.dispose();
+  cached.bumpMap.dispose();
+  if (cached.roughnessMap && cached.roughnessMap !== cached.bumpMap) {
+    cached.roughnessMap.dispose();
+  }
+}
 export function createWalnutWoodPbr(): PbrTextureSet {
   if (cachedWalnutPbr) return cachedWalnutPbr;
   const [ac, actx] = makeCanvas(512, 512);
@@ -224,10 +324,11 @@ export function createWalnutWoodPbr(): PbrTextureSet {
     bctx.stroke();
   }
 
+  const br = canvasesToRgDataTexture(bc, bctx, rc, rctx, 1, 1);
   cachedWalnutPbr = {
-    map: toTex(ac, true, 1, 1),
-    bumpMap: toTex(bc, false, 1, 1),
-    roughnessMap: toTex(rc, false, 1, 1),
+    map: canvasToDataTexture(ac, actx, true, 1, 1),
+    bumpMap: br,
+    roughnessMap: br,
   };
   return cachedWalnutPbr;
 }
@@ -260,10 +361,11 @@ export function createLatexRubberPbr(): PbrTextureSet {
     bctx.fill();
   }
 
+  const br = canvasesToRgDataTexture(bc, bctx, rc, rctx, 2, 2);
   return {
-    map: toTex(ac, true, 2, 2),
-    bumpMap: toTex(bc, false, 2, 2),
-    roughnessMap: toTex(rc, false, 2, 2),
+    map: canvasToDataTexture(ac, actx, true, 2, 2),
+    bumpMap: br,
+    roughnessMap: br,
   };
 }
 
@@ -300,8 +402,8 @@ export function createDudGrenadePbr(): PbrTextureSet {
   actx.fillText("SURPLUS '74 — PROBABLY FINE", 256, 136);
 
   return {
-    map: toTex(ac, true, 1, 1),
-    bumpMap: toTex(bc, false, 1, 1),
+    map: canvasToDataTexture(ac, actx, true, 1, 1),
+    bumpMap: canvasToRedDataTexture(bc, bctx, 1, 1),
   };
 }
 
@@ -360,8 +462,8 @@ export function createWovenBangFlagPbr(): PbrTextureSet {
   actx.fillText('BANG!', 256, 168);
 
   return {
-    map: toTex(ac, true, 1, 1),
-    bumpMap: toTex(bc, false, 1, 1),
+    map: canvasToDataTexture(ac, actx, true, 1, 1),
+    bumpMap: canvasToRedDataTexture(bc, bctx, 1, 1),
   };
 }
 
@@ -466,15 +568,16 @@ export function createBreakerPanelPbr(): PbrTextureSet {
   actx.font = '900 16px "Courier New", monospace';
   actx.fillText('CAUTION: 240V SHUTTER', 256, hy + 34);
 
+  const br = canvasesToRgDataTexture(bc, bctx, rc, rctx, 1, 1);
   return {
-    map: toTex(ac, true, 1, 1),
-    bumpMap: toTex(bc, false, 1, 1),
-    roughnessMap: toTex(rc, false, 1, 1),
+    map: canvasToDataTexture(ac, actx, true, 1, 1),
+    bumpMap: br,
+    roughnessMap: br,
   };
 }
 
 /** Chiaroscuro antique Victorian Archivist oil portrait for the Grand Reading Hall hero wall! */
-export function createArchivePortraitTexture(): THREE.CanvasTexture {
+export function createArchivePortraitTexture(): THREE.DataTexture {
   const [c, ctx] = makeCanvas(512, 640);
 
   // Deep Rembrandt chiaroscuro olive-indigo oil backdrop
@@ -580,7 +683,7 @@ export function createArchivePortraitTexture(): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  return toTex(c, true, 1, 1);
+  return canvasToDataTexture(c, ctx, true, 1, 1);
 }
 
 /** Dark library damask wallpaper + antique plaque textures. */
@@ -614,13 +717,13 @@ export function createLibraryDamaskPbr(): PbrTextureSet {
   }
 
   return {
-    map: toTex(ac, true, 3, 2),
-    bumpMap: toTex(bc, false, 3, 2),
+    map: canvasToDataTexture(ac, actx, true, 3, 2),
+    bumpMap: canvasToRedDataTexture(bc, bctx, 3, 2),
   };
 }
 
 /** Engraved antique brass plaque (used beneath hero portrait & on bookstack endcaps!). */
-export function createBrassPlaqueTexture(line1: string, line2: string): THREE.CanvasTexture {
+export function createBrassPlaqueTexture(line1: string, line2: string): THREE.DataTexture {
   const [c, ctx] = makeCanvas(512, 128);
   const g = ctx.createLinearGradient(0, 0, 512, 128);
   g.addColorStop(0, '#96712e');
@@ -640,11 +743,11 @@ export function createBrassPlaqueTexture(line1: string, line2: string): THREE.Ca
   ctx.font = '700 18px "Courier New", monospace';
   ctx.fillText(line2, 256, 94);
 
-  return toTex(c, true, 1, 1);
+  return canvasToDataTexture(c, ctx, true, 1, 1);
 }
 
 /** Printed "HELLO MY NAME IS: GARY" contractor sticker badge! */
-export function createGaryNameTagTexture(): THREE.CanvasTexture {
+export function createGaryNameTagTexture(): THREE.DataTexture {
   const [c, ctx] = makeCanvas(256, 160);
   ctx.fillStyle = '#f2eee2';
   ctx.fillRect(0, 0, 256, 160);
@@ -663,5 +766,5 @@ export function createGaryNameTagTexture(): THREE.CanvasTexture {
   ctx.font = 'italic 900 56px "Courier New", monospace';
   ctx.fillText(REMIX.gary.shortName, 128, 122);
 
-  return toTex(c, true, 1, 1);
+  return canvasToDataTexture(c, ctx, true, 1, 1);
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GaryPose, MonsterKind, MonsterSimState } from '../sim/types.ts';
 import { REMIX } from '../remix.config.ts';
 import { applyArchiveDynamicBounce } from './archive-bounce.ts';
@@ -246,10 +246,13 @@ export class MonsterVisualRig {
     this.group.add(this.scareLight);
   }
 
-  async load(loader: GLTFLoader): Promise<void> {
+  async load(
+    loader: GLTFLoader,
+    preloaded?: { libGltf: Promise<GLTF>; garyGltf: Promise<GLTF> },
+  ): Promise<void> {
     const [libGltf, garyGltf] = await Promise.all([
-      loader.loadAsync('./models/librarian.glb'),
-      loader.loadAsync('./models/gary.glb'),
+      preloaded?.libGltf ?? loader.loadAsync('./models/librarian.glb'),
+      preloaded?.garyGltf ?? loader.loadAsync('./models/gary.glb'),
     ]);
 
     this.libRoot = libGltf.scene;

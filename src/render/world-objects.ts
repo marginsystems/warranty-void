@@ -3,7 +3,9 @@ import { REMIX } from '../remix.config.ts';
 import type { WarrantyVoidSim } from '../sim/game-sim.ts';
 import type { LayoutData } from '../sim/types.ts';
 import { applyArchiveDynamicBounce } from './archive-bounce.ts';
+import { freezeStaticTransforms, mergeStaticMeshesByMaterial } from './lightmap-material.ts';
 import {
+  canvasToDataTexture,
   createArchivePortraitTexture,
   createBrassPlaqueTexture,
   createBreakerPanelPbr,
@@ -54,7 +56,7 @@ interface MusicNoteSprite {
   baseZ: number;
 }
 
-function createWarrantyCardTexture(title: string): THREE.CanvasTexture {
+function createWarrantyCardTexture(title: string): THREE.DataTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 160;
@@ -72,12 +74,10 @@ function createWarrantyCardTexture(title: string): THREE.CanvasTexture {
   ctx.fillText(title.slice(0, 20), 22, 92);
   ctx.font = '14px "Courier New", monospace';
   ctx.fillText('NO REFUNDS / AS-IS', 22, 128);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return canvasToDataTexture(c, ctx, true, 1, 1, true);
 }
 
-function createMusicNoteTexture(glyph: string): THREE.CanvasTexture {
+function createMusicNoteTexture(glyph: string): THREE.DataTexture {
   const c = document.createElement('canvas');
   c.width = 64;
   c.height = 64;
@@ -90,9 +90,7 @@ function createMusicNoteTexture(glyph: string): THREE.CanvasTexture {
   ctx.shadowBlur = 10;
   ctx.fillStyle = '#c8ffe2';
   ctx.fillText(glyph, 32, 34);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return canvasToDataTexture(c, ctx, true, 1, 1, true);
 }
 
 /**
@@ -126,6 +124,8 @@ export class WorldDynamicObjects {
     { root: THREE.Group; reelL: THREE.Mesh; reelR: THREE.Mesh; ledMat: THREE.MeshStandardMaterial }
   >();
   private readonly projectileMeshes = new Map<number, THREE.Group>();
+  private readonly activeProjectileIds = new Set<number>();
+  private readonly projectileDudLeds = new WeakMap<THREE.Group, THREE.Object3D>();
   private readonly chickenMeshPool: THREE.Group[] = [];
   private readonly grenadeMeshPool: THREE.Group[] = [];
 
@@ -137,6 +137,7 @@ export class WorldDynamicObjects {
   private readonly confettiMesh: THREE.InstancedMesh;
   private readonly confettiParticles: ConfettiParticle[] = [];
   private readonly confettiMax = 360;
+  private confettiDirty = false;
   private readonly dummy = new THREE.Object3D();
 
   // Blast flash sphere
@@ -218,10 +219,15 @@ export class WorldDynamicObjects {
     slab.receiveShadow = true;
     this.shutterDoor.add(slab);
 
+    const slatsGroup = new THREE.Group();
     for (let i = 0; i < 11; i++) {
       const slat = new THREE.Mesh(new THREE.BoxGeometry(sh.width - 0.04, 0.055, 0.105), matRib);
       slat.position.set(0, 0.24 + i * 0.23, 0);
-      this.shutterDoor.add(slat);
+      slatsGroup.add(slat);
+    }
+    mergeStaticMeshesByMaterial(slatsGroup);
+    for (const child of [...slatsGroup.children]) {
+      this.shutterDoor.add(child);
     }
     const bar = new THREE.Mesh(new THREE.BoxGeometry(sh.width - 0.06, 0.14, 0.12), matHazard);
     bar.position.set(0, 0.09, 0);
@@ -282,12 +288,13 @@ export class WorldDynamicObjects {
       roughness: 0.2,
     });
 
+    const bpStaticGroup = new THREE.Group();
     for (let i = 0; i < 5; i++) {
       const sx = -0.245 + i * 0.122;
       // Industrial bezel + Red -> Emerald Green LED indicator!
       const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.005, 8, 16), matSteel);
       bezel.position.set(sx, 0.23, -0.015);
-      bpGroup.add(bezel);
+      bpStaticGroup.add(bezel);
 
       const ledMat = new THREE.MeshStandardMaterial({
         color: 0xff2620,
@@ -303,12 +310,12 @@ export class WorldDynamicObjects {
       // Recessed dark porcelain fuse cradle + upper & lower copper spring clips!
       const cradle = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.21, 0.045), matPorcelain);
       cradle.position.set(sx, 0.02, -0.014);
-      bpGroup.add(cradle);
+      bpStaticGroup.add(cradle);
 
       for (const cy of [-0.075, 0.075]) {
         const clip = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.026, 0.036), matCopper);
         clip.position.set(sx, 0.02 + cy, -0.032);
-        bpGroup.add(clip);
+        bpStaticGroup.add(clip);
       }
 
       // Physical installed ceramic fuse cartridge (with brass end caps!)
@@ -317,6 +324,10 @@ export class WorldDynamicObjects {
       fuseMesh.visible = false;
       bpGroup.add(fuseMesh);
       this.breakerFuses.push(fuseMesh);
+    }
+    mergeStaticMeshesByMaterial(bpStaticGroup);
+    for (const child of [...bpStaticGroup.children]) {
+      bpGroup.add(child);
     }
 
     // Chunky Master Exit Lever on right side of breaker cabinet
@@ -549,17 +560,15 @@ export class WorldDynamicObjects {
     this.confettiMesh = new THREE.InstancedMesh(confGeo, confMat, this.confettiMax);
     this.confettiMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.confettiMesh.frustumCulled = false;
+    this.confettiMesh.count = 0;
+    this.confettiMesh.visible = false;
 
     const palette = REMIX.weapons.confettiColors;
     const tmpCol = new THREE.Color();
     for (let i = 0; i < this.confettiMax; i++) {
       tmpCol.setHex(palette[i % palette.length]);
       this.confettiMesh.setColorAt(i, tmpCol);
-      this.dummy.scale.set(0, 0, 0);
-      this.dummy.updateMatrix();
-      this.confettiMesh.setMatrixAt(i, this.dummy.matrix);
     }
-    this.confettiMesh.instanceMatrix.needsUpdate = true;
     if (this.confettiMesh.instanceColor) this.confettiMesh.instanceColor.needsUpdate = true;
     this.group.add(this.confettiMesh);
 
@@ -600,7 +609,7 @@ export class WorldDynamicObjects {
     grad.addColorStop(1, 'rgba(140, 185, 255, 0.0)');
     mCtx.fillStyle = grad;
     mCtx.fillRect(0, 0, 32, 32);
-    const moteTex = new THREE.CanvasTexture(moteCanvas);
+    const moteTex = canvasToDataTexture(moteCanvas, mCtx, false, 1, 1, true);
 
     const moteMat = new THREE.PointsMaterial({
       color: 0xb8b2a2,
@@ -641,6 +650,8 @@ export class WorldDynamicObjects {
     });
     this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
     this.rainLines.frustumCulled = false;
+    // Exterior storm rain sits outside the perimeter glass (renderOrder = -1), so always draw it first
+    this.rainLines.renderOrder = -2;
     this.group.add(this.rainLines);
 
     // -------------------------------------------------------------
@@ -668,6 +679,29 @@ export class WorldDynamicObjects {
     if (!this.lowPowerSoftwareGl) {
       applyArchiveDynamicBounce(this.group);
     }
+
+    // Freeze all static world object & light transforms; keep animated/interactive roots dynamic
+    const dynamicObjects = new Set<THREE.Object3D>([
+      this.shutterDoor,
+      this.breakerLever,
+      this.phoneRingMesh,
+      this.blastSphere,
+      this.dustPoints,
+      this.phantomGroup,
+    ]);
+    for (const entry of this.fuseMeshes.values()) dynamicObjects.add(entry.root);
+    for (const deck of this.tapeDecks.values()) {
+      dynamicObjects.add(deck.reelL);
+      dynamicObjects.add(deck.reelR);
+    }
+    for (const n of this.musicNotes) dynamicObjects.add(n.sprite);
+    for (const sp of this.sparkPool) dynamicObjects.add(sp.mesh);
+    for (const r of this.soundRingPool) dynamicObjects.add(r.mesh);
+    for (const ch of this.chickenMeshPool) dynamicObjects.add(ch);
+    for (const gr of this.grenadeMeshPool) dynamicObjects.add(gr);
+    for (const ms of this.mistSprites) dynamicObjects.add(ms.sprite);
+
+    freezeStaticTransforms(this.group, dynamicObjects);
   }
 
   private buildGothicHorrorAtmosphere(layout: LayoutData): void {
@@ -682,7 +716,7 @@ export class WorldDynamicObjects {
     mg.addColorStop(1.0, 'rgba(50, 62, 82, 0.0)');
     mc.fillStyle = mg;
     mc.fillRect(0, 0, 128, 128);
-    const mistTex = new THREE.CanvasTexture(mistCanvas);
+    const mistTex = canvasToDataTexture(mistCanvas, mc, false, 1, 1, true);
 
     const mistSpots: Array<[number, number]> = [
       [-8.0, -1.8], [-4.5, 0.5], [0.0, 0.6], [4.5, 0.5], [8.0, -1.8], [0.0, 5.8],
@@ -744,7 +778,7 @@ export class WorldDynamicObjects {
       }
       wc.stroke();
     }
-    const webTex = new THREE.CanvasTexture(webCanvas);
+    const webTex = canvasToDataTexture(webCanvas, wc, false, 1, 1, true);
     // Lambert reacts cleanly to the player's flashlight without full 12-light GGX PBR overhead on alpha quads!
     const webMat = new THREE.MeshLambertMaterial({
       map: webTex,
@@ -754,8 +788,10 @@ export class WorldDynamicObjects {
       depthWrite: false,
     });
     const shelves = layout.obstacles.filter((o) => o.kind === 'shelf');
+    // Share one PlaneGeometry across cobwebs while keeping each transparent plane separate for accurate depth sorting
+    const cobwebGeo = new THREE.PlaneGeometry(0.68, 0.68);
     for (const s of shelves) {
-      const web = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.68), webMat);
+      const web = new THREE.Mesh(cobwebGeo, webMat);
       web.position.set(
         s.x + (s.x < 0 ? s.sx * 0.5 + 0.28 : -s.sx * 0.5 - 0.28),
         s.h - 0.24,
@@ -792,16 +828,18 @@ export class WorldDynamicObjects {
       sc.bezierCurveTo(x0 + 14, y0 + 60, x1 - 12, y1 - 48, x1 + 1, y1 - 12);
       sc.stroke();
     }
-    const scratchTex = new THREE.CanvasTexture(scratchCanvas);
+    const scratchTex = canvasToDataTexture(scratchCanvas, sc, false, 1, 1, true);
     const scratchMat = new THREE.MeshLambertMaterial({
       map: scratchTex,
       transparent: true,
       opacity: 0.85,
       depthWrite: false,
     });
+    // Share one PlaneGeometry across claw scratches while keeping each transparent decal separately sorted
+    const scratchGeo = new THREE.PlaneGeometry(0.56, 0.56);
     for (const s of shelves) {
       if (s.id === 'shelf_nw' || s.id === 'shelf_ne') {
-        const m = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.56), scratchMat);
+        const m = new THREE.Mesh(scratchGeo, scratchMat);
         // Flush on south mahogany endcap face (capGroup at z + sz*0.5 + 0.015, board thickness 0.032 -> front at +0.033)
         m.position.set(s.x, 1.34, s.z + s.sz * 0.5 + 0.034);
         this.group.add(m);
@@ -829,23 +867,28 @@ export class WorldDynamicObjects {
     hGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
     shc.fillStyle = hGrad;
     shc.fillRect(0, 0, 128, 256);
-    const shaftTex = new THREE.CanvasTexture(shaftCanvas);
-
+    const shaftTex = canvasToDataTexture(shaftCanvas, shc, false, 1, 1, true);
+    const sMat = new THREE.MeshBasicMaterial({
+      map: shaftTex,
+      color: 0x6f9fe8,
+      transparent: true,
+      opacity: 0.065,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      forceSinglePass: true,
+      depthWrite: false,
+    });
+    this.moonShaftMats.push(sMat);
+    const shaftGroup = new THREE.Group();
     for (const wx of [-4.2, 0.0, 4.2]) {
-      const sMat = new THREE.MeshBasicMaterial({
-        map: shaftTex,
-        color: 0x6f9fe8,
-        transparent: true,
-        opacity: 0.065,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      this.moonShaftMats.push(sMat);
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 4.6), sMat);
       plane.position.set(wx, 1.95, -7.2);
       plane.rotation.x = 0.52;
-      this.group.add(plane);
+      shaftGroup.add(plane);
+    }
+    mergeStaticMeshesByMaterial(shaftGroup);
+    for (const child of [...shaftGroup.children]) {
+      this.group.add(child);
     }
 
     // 9E. Flashlight-Revealed Contractor #401–#408 Chalk & Dried-Blood Wall Warnings (Environmental Storytelling!)
@@ -931,8 +974,7 @@ export class WorldDynamicObjects {
       ctx.fillText(w.line2, 0, 36);
       ctx.restore();
 
-      const wTex = new THREE.CanvasTexture(wc2);
-      wTex.colorSpace = THREE.SRGBColorSpace;
+      const wTex = canvasToDataTexture(wc2, ctx, true, 1, 1, true);
       const wMat = new THREE.MeshLambertMaterial({
         map: wTex,
         transparent: true,
@@ -1073,6 +1115,7 @@ export class WorldDynamicObjects {
       }
     }
 
+    mergeStaticMeshesByMaterial(wallGroup);
     this.group.add(wallGroup);
   }
 
@@ -1091,6 +1134,7 @@ export class WorldDynamicObjects {
       shelf_me_outer: ['STACKS P–Z', 'UNCLAIMED CLAIMS'],
     };
 
+    const endcapsGroup = new THREE.Group();
     for (const s of shelves) {
       const [l1, l2] = labels[s.id] || ['ARCHIVE STACKS', 'DO NOT DISTURB'];
       const plaqueTex = createBrassPlaqueTexture(l1, l2);
@@ -1132,9 +1176,11 @@ export class WorldDynamicObjects {
         plaqueFace.position.set(0, 1.72, 0.034);
         capGroup.add(plaqueFace);
 
-        this.group.add(capGroup);
+        endcapsGroup.add(capGroup);
       }
     }
+    mergeStaticMeshesByMaterial(endcapsGroup);
+    this.group.add(endcapsGroup);
   }
 
   triggerBreakerSpark(slotIndex: number): void {
@@ -1191,6 +1237,9 @@ export class WorldDynamicObjects {
         this.confettiParticles.shift();
       }
       this.confettiParticles.push(p);
+    }
+    if (count > 0) {
+      this.confettiDirty = true;
     }
   }
 
@@ -1257,7 +1306,9 @@ export class WorldDynamicObjects {
       led.position.set(0, 0.10, 0);
       led.visible = false;
       g.add(led);
+      this.projectileDudLeds.set(g, led);
     }
+    freezeStaticTransforms(g, new Set<THREE.Object3D>([g]));
     return g;
   }
 
@@ -1438,81 +1489,98 @@ export class WorldDynamicObjects {
     }
 
     // 6. Sync Thrown Rubber Chicken & Dud Grenade Projectiles from pre-allocated pools (ZERO runtime compiles!)
-    const activeIds = new Set<number>();
-    for (const pr of sim.projectiles) {
-      if (pr.pickedUp || pr.detonated) continue;
-      activeIds.add(pr.id);
-      let mesh = this.projectileMeshes.get(pr.id);
-      if (!mesh) {
-        const pool = pr.kind === 'rubber_chicken' ? this.chickenMeshPool : this.grenadeMeshPool;
-        const freeMesh = pool.find((m) => !m.visible);
-        if (freeMesh) {
-          mesh = freeMesh;
-        } else {
-          mesh = this.createProjectileMesh(pr.kind);
-          if (!this.lowPowerSoftwareGl) {
-            applyArchiveDynamicBounce(mesh);
+    if (sim.projectiles.length > 0 || this.projectileMeshes.size > 0) {
+      this.activeProjectileIds.clear();
+      for (const pr of sim.projectiles) {
+        if (pr.pickedUp || pr.detonated) continue;
+        this.activeProjectileIds.add(pr.id);
+        let mesh = this.projectileMeshes.get(pr.id);
+        if (!mesh) {
+          const pool = pr.kind === 'rubber_chicken' ? this.chickenMeshPool : this.grenadeMeshPool;
+          const freeMesh = pool.find((m) => !m.visible);
+          if (freeMesh) {
+            mesh = freeMesh;
+          } else {
+            mesh = this.createProjectileMesh(pr.kind);
+            if (!this.lowPowerSoftwareGl) {
+              applyArchiveDynamicBounce(mesh);
+            }
+            this.group.add(mesh);
           }
-          this.group.add(mesh);
+          mesh.visible = true;
+          this.projectileMeshes.set(pr.id, mesh);
         }
-        mesh.visible = true;
-        this.projectileMeshes.set(pr.id, mesh);
-      }
-      mesh.position.set(pr.x, pr.y, pr.z);
-      mesh.rotation.set(pr.rx, pr.ry, pr.rz);
-      if (pr.kind === 'dud_grenade') {
-        const led = mesh.getObjectByName('DudLed');
-        if (led) {
-          led.visible = pr.fuseTimer <= 5.2 && Math.sin(time * 22.0) > 0;
+        mesh.position.set(pr.x, pr.y, pr.z);
+        mesh.rotation.set(pr.rx, pr.ry, pr.rz);
+        if (pr.kind === 'dud_grenade') {
+          const led = this.projectileDudLeds.get(mesh);
+          if (led) {
+            led.visible = pr.fuseTimer <= 5.2 && Math.sin(time * 22.0) > 0;
+          }
         }
       }
-    }
-    for (const [id, mesh] of this.projectileMeshes.entries()) {
-      if (!activeIds.has(id)) {
-        mesh.visible = false;
-        this.projectileMeshes.delete(id);
+      for (const [id, mesh] of this.projectileMeshes.entries()) {
+        if (!this.activeProjectileIds.has(id)) {
+          mesh.visible = false;
+          this.projectileMeshes.delete(id);
+        }
       }
     }
 
-    // 7. Step 3D Instanced Confetti Fluttering onto Parquet Floor
-    for (let i = this.confettiParticles.length - 1; i >= 0; i--) {
-      const p = this.confettiParticles[i];
-      p.life += dt;
-      if (p.life >= p.maxLife) {
-        this.confettiParticles.splice(i, 1);
-        continue;
+    // 7. Step 3D Instanced Confetti Fluttering onto Parquet Floor (0 uploads & 0 draw calls when empty/settled!)
+    if (this.confettiParticles.length === 0) {
+      if (this.confettiMesh.count !== 0 || this.confettiMesh.visible) {
+        this.confettiMesh.count = 0;
+        this.confettiMesh.visible = false;
       }
-      if (!p.settled) {
-        p.vx *= Math.pow(0.18, dt);
-        p.vz *= Math.pow(0.18, dt);
-        p.vy = Math.max(-0.95, p.vy - 3.6 * dt);
-        p.x += (p.vx + Math.sin(time * 6.5 + i) * 0.25) * dt;
-        p.y += p.vy * dt;
-        p.z += (p.vz + Math.cos(time * 5.8 + i * 1.3) * 0.25) * dt;
-        p.rx += p.avx * dt;
-        p.ry += p.avy * dt;
-        p.rz += p.avz * dt;
-        if (p.y <= 0.018) {
-          p.y = 0.018 + (i % 7) * 0.0012;
-          p.rx = -Math.PI * 0.5;
-          p.rz = 0;
-          p.settled = true;
+      this.confettiDirty = false;
+    } else {
+      let movedOrRemoved = this.confettiDirty;
+      for (let i = this.confettiParticles.length - 1; i >= 0; i--) {
+        const p = this.confettiParticles[i];
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          this.confettiParticles.splice(i, 1);
+          movedOrRemoved = true;
+          continue;
+        }
+        if (!p.settled) {
+          p.vx *= Math.pow(0.18, dt);
+          p.vz *= Math.pow(0.18, dt);
+          p.vy = Math.max(-0.95, p.vy - 3.6 * dt);
+          p.x += (p.vx + Math.sin(time * 6.5 + i) * 0.25) * dt;
+          p.y += p.vy * dt;
+          p.z += (p.vz + Math.cos(time * 5.8 + i * 1.3) * 0.25) * dt;
+          p.rx += p.avx * dt;
+          p.ry += p.avy * dt;
+          p.rz += p.avz * dt;
+          if (p.y <= 0.018) {
+            p.y = 0.018 + (i % 7) * 0.0012;
+            p.rx = -Math.PI * 0.5;
+            p.rz = 0;
+            p.settled = true;
+          }
+          movedOrRemoved = true;
         }
       }
-    }
-    for (let i = 0; i < this.confettiMax; i++) {
-      if (i < this.confettiParticles.length) {
-        const p = this.confettiParticles[i];
-        this.dummy.position.set(p.x, p.y, p.z);
-        this.dummy.rotation.set(p.rx, p.ry, p.rz);
-        this.dummy.scale.set(1, 1, 1);
-      } else {
-        this.dummy.scale.set(0, 0, 0);
+      this.confettiDirty = false;
+
+      const activeCount = this.confettiParticles.length;
+      this.confettiMesh.count = activeCount;
+      this.confettiMesh.visible = activeCount > 0;
+
+      if (movedOrRemoved && activeCount > 0) {
+        for (let i = 0; i < activeCount; i++) {
+          const p = this.confettiParticles[i];
+          this.dummy.position.set(p.x, p.y, p.z);
+          this.dummy.rotation.set(p.rx, p.ry, p.rz);
+          this.dummy.scale.set(1, 1, 1);
+          this.dummy.updateMatrix();
+          this.confettiMesh.setMatrixAt(i, this.dummy.matrix);
+        }
+        this.confettiMesh.instanceMatrix.needsUpdate = true;
       }
-      this.dummy.updateMatrix();
-      this.confettiMesh.setMatrixAt(i, this.dummy.matrix);
     }
-    this.confettiMesh.instanceMatrix.needsUpdate = true;
 
     // 8. Expanding Blast Shockwave
     if (this.blastTimer > 0) {

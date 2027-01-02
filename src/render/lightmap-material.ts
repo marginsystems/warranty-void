@@ -1,5 +1,272 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ArchiveManifest } from '../sim/types.ts';
+
+const EXTERIOR_WALL_SLAB_RE = /^Arch_(?:West|East|North|South)Wall_(?:Below|Above|Pier(?:_\d+|End)|Wainscot)$/;
+
+/**
+ * Identifies the 38 perimeter/floor/ceiling/rug/hazard boundary slabs in archive.glb
+ * that can never cast interior shadows from the player's flashlight.
+ */
+export function isNonShadowCastingArchiveSlab(name: string): boolean {
+  return (
+    name === 'Arch_Floor' ||
+    name === 'Arch_Ceiling' ||
+    name === 'Arch_CentralRunner' ||
+    name === 'Arch_StudyRug' ||
+    name === 'Arch_ShutterBack' ||
+    name.startsWith('Arch_HazardStrip_') ||
+    EXTERIOR_WALL_SLAB_RE.test(name)
+  );
+}
+
+/**
+ * Identifies cube-built watertight Arch_* and Book_* materials that safely use FrontSide culling
+ * (preserving DoubleSide on open-shell Poly Haven props, furniture, and foliage).
+ */
+export function isWatertightArchiveMaterial(matName: string): boolean {
+  return matName.startsWith('Arch_') || matName.startsWith('Book_');
+}
+
+export interface StaticMergeStats {
+  readonly sourceMeshes: number;
+  readonly mergedMeshes: number;
+  readonly removedMeshes: number;
+  readonly disposedGeometries: number;
+}
+
+function getGeometryAttributeSignature(geo: THREE.BufferGeometry): string {
+  const keys = Object.keys(geo.attributes).sort();
+  return keys
+    .map((k) => {
+      const attr = geo.attributes[k];
+      const ctor = attr.array.constructor.name;
+      return `${k}:${attr.itemSize}:${attr.normalized ? 1 : 0}:${ctor}`;
+    })
+    .join(',');
+}
+
+function isVisibleWithinRoot(obj: THREE.Object3D, root: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur && cur !== root) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+/**
+ * Merges static single-material meshes within `root` grouped by
+ * (material, castShadow, receiveShadow, renderOrder, attribute signature), baking transforms
+ * relative to `root` and disposing merged source geometries cleanly.
+ */
+export function mergeStaticMeshesByMaterial(
+  root: THREE.Object3D,
+  shouldMerge?: (mesh: THREE.Mesh) => boolean,
+): StaticMergeStats {
+  root.updateMatrixWorld(true);
+  const invRoot = root.matrixWorld.clone().invert();
+  const relMatrix = new THREE.Matrix4();
+
+  interface MergeItem {
+    mesh: THREE.Mesh;
+    relMatrix: THREE.Matrix4;
+  }
+  interface MergeBucket {
+    material: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    renderOrder: number;
+    items: MergeItem[];
+  }
+
+  const buckets = new Map<string, MergeBucket>();
+  const candidates: THREE.Mesh[] = [];
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (!isVisibleWithinRoot(obj, root)) return;
+    if (obj instanceof THREE.SkinnedMesh || obj instanceof THREE.InstancedMesh) return;
+    if (Array.isArray(obj.material)) return;
+    if (obj.morphTargetInfluences && obj.morphTargetInfluences.length > 0) return;
+    if (!obj.geometry || !obj.geometry.attributes.position) return;
+    if (
+      Object.values(obj.geometry.attributes).some(
+        (attr) => attr instanceof THREE.InterleavedBufferAttribute,
+      )
+    ) {
+      return;
+    }
+    if (shouldMerge && !shouldMerge(obj)) return;
+    candidates.push(obj);
+  });
+
+  for (const mesh of candidates) {
+    relMatrix.multiplyMatrices(invRoot, mesh.matrixWorld);
+    // Preserve winding on any mirrored/negative-scale transforms by skipping merge
+    if (relMatrix.determinant() <= 0) continue;
+
+    const mat = mesh.material as THREE.Material;
+    const attrSig = getGeometryAttributeSignature(mesh.geometry);
+    const key = `${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder}|${attrSig}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        material: mat,
+        castShadow: mesh.castShadow,
+        receiveShadow: mesh.receiveShadow,
+        renderOrder: mesh.renderOrder,
+        items: [],
+      };
+      buckets.set(key, bucket);
+    }
+    bucket.items.push({ mesh, relMatrix: relMatrix.clone() });
+  }
+
+  let sourceMeshes = 0;
+  let mergedMeshes = 0;
+  let removedMeshes = 0;
+  const mergedSourceMeshes: THREE.Mesh[] = [];
+  const mergedSourceSet = new Set<THREE.Object3D>();
+  const candidateDisposeGeos = new Set<THREE.BufferGeometry>();
+  const touchedParents = new Set<THREE.Object3D>();
+
+  for (const bucket of buckets.values()) {
+    if (bucket.items.length < 2) continue;
+
+    const anyNonIndexed = bucket.items.some((item) => item.mesh.geometry.index === null);
+    const bakedGeos: THREE.BufferGeometry[] = [];
+    for (const item of bucket.items) {
+      let g = item.mesh.geometry.clone();
+      if (anyNonIndexed && g.index !== null) {
+        const nonIdx = g.toNonIndexed();
+        g.dispose();
+        g = nonIdx;
+      }
+      g.applyMatrix4(item.relMatrix);
+      bakedGeos.push(g);
+    }
+
+    const mergedGeo = mergeGeometries(bakedGeos, false);
+    for (const g of bakedGeos) {
+      g.dispose();
+    }
+    if (!mergedGeo) continue;
+
+    mergedGeo.computeBoundingBox();
+    mergedGeo.computeBoundingSphere();
+
+    const firstMatName = bucket.material.name || 'Static';
+    const mergedMesh = new THREE.Mesh(mergedGeo, bucket.material);
+    mergedMesh.name = `Merged_${firstMatName}_${bucket.castShadow ? 'cs' : 'nc'}_${bucket.receiveShadow ? 'rs' : 'nr'}`;
+    mergedMesh.castShadow = bucket.castShadow;
+    mergedMesh.receiveShadow = bucket.receiveShadow;
+    mergedMesh.renderOrder = bucket.renderOrder;
+    root.add(mergedMesh);
+    mergedMeshes += 1;
+
+    for (const item of bucket.items) {
+      sourceMeshes += 1;
+      mergedSourceMeshes.push(item.mesh);
+      mergedSourceSet.add(item.mesh);
+      candidateDisposeGeos.add(item.mesh.geometry);
+    }
+  }
+
+  // Re-parent any non-merged child nodes onto `root` (preserving world transforms) before removing merged source meshes
+  for (const mesh of mergedSourceMeshes) {
+    for (const child of [...mesh.children]) {
+      if (!mergedSourceSet.has(child)) {
+        root.attach(child);
+      }
+    }
+  }
+
+  for (const mesh of mergedSourceMeshes) {
+    const parent = mesh.parent;
+    if (parent) {
+      parent.remove(mesh);
+      removedMeshes += 1;
+      if (parent !== root) touchedParents.add(parent);
+    }
+  }
+
+  // Prune empty intermediate wrapper groups left behind after removing merged child meshes
+  for (const parent of touchedParents) {
+    let cur: THREE.Object3D | null = parent;
+    while (cur && cur !== root && cur.children.length === 0) {
+      const nextParent: THREE.Object3D | null = cur.parent;
+      nextParent?.remove(cur);
+      cur = nextParent;
+    }
+  }
+
+  // Dispose source geometries that are no longer referenced by any remaining mesh in `root`
+  const stillReferenced = new Set<THREE.BufferGeometry>();
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.geometry) {
+      stillReferenced.add(obj.geometry);
+    }
+  });
+  let disposedGeometries = 0;
+  for (const geo of candidateDisposeGeos) {
+    if (!stillReferenced.has(geo)) {
+      geo.dispose();
+      disposedGeometries += 1;
+    }
+  }
+
+  return { sourceMeshes, mergedMeshes, removedMeshes, disposedGeometries };
+}
+
+function isMergeableStaticArchiveMesh(mesh: THREE.Mesh): boolean {
+  const name = mesh.name;
+  const parentName = mesh.parent?.name ?? '';
+  if (
+    name.startsWith('LampBulb_') ||
+    name.includes('ExitSignGlow') ||
+    parentName.startsWith('LampBulb_') ||
+    parentName.includes('ExitSignGlow')
+  ) {
+    return false;
+  }
+  if (name.startsWith('Arch_') || name.startsWith('WindowGlass')) {
+    return true;
+  }
+  if (
+    (name.startsWith('Prop_shelf_') && name.includes('_books_')) ||
+    (parentName.startsWith('Prop_shelf_') && parentName.includes('_books_'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Merges low-poly static archive geometry (Arch_*, Prop_shelf_*_books_*, WindowGlass_*)
+ * by (material, castShadow, receiveShadow) while preserving uv1 lightmaps, high-poly prop
+ * frustum culling, and separate LampBulb_* / ExitSignGlow nodes.
+ * Must run AFTER applyCyclesLightmapsToArchive and applyArchiveLightmapBounce.
+ */
+export function mergeStaticArchiveGeometry(root: THREE.Object3D): StaticMergeStats {
+  return mergeStaticMeshesByMaterial(root, isMergeableStaticArchiveMesh);
+}
+
+/**
+ * Bakes local and world matrices once and disables per-frame matrix recomposition on all
+ * static nodes in `root`, skipping any animated nodes listed in `dynamicObjects`.
+ */
+export function freezeStaticTransforms(
+  root: THREE.Object3D,
+  dynamicObjects?: ReadonlySet<THREE.Object3D>,
+): void {
+  root.updateMatrixWorld(true);
+  root.traverse((obj) => {
+    if (dynamicObjects?.has(obj)) return;
+    obj.updateMatrix();
+    obj.matrixAutoUpdate = false;
+  });
+}
 
 /**
  * Patches Three.js MeshStandardMaterials with Cycles HDR multi-bounce night-horror GI lightmaps:
@@ -140,6 +407,7 @@ export function applyCyclesLightmapsToArchive(
   lowPowerSoftwareGl = false,
 ): PatchedArchiveRefs {
   const clonedCache = new Map<string, THREE.Material>();
+  let sharedWindowGlassMat: THREE.Material | null = null;
   let exitSignMat: THREE.MeshBasicMaterial | null = null;
   const lampBulbs: Array<{ mat: THREE.MeshBasicMaterial; pos: THREE.Vector3 }> = [];
 
@@ -147,28 +415,37 @@ export function applyCyclesLightmapsToArchive(
     if (!(obj instanceof THREE.Mesh)) return;
     const name = obj.name;
 
-    // Cold moonlit gothic casement glass panes
+    // Cold moonlit gothic casement glass panes (single shared material across all 10 panes).
+    // All 10 panes sit on the convex exterior perimeter of the room, so renderOrder = -1 guarantees
+    // they always blend behind interior transparent effects (mist, motes, cobwebs, shafts) and in
+    // front of exterior rain (renderOrder = -2) even after merging into one draw call.
     if (name.startsWith('WindowGlass')) {
       obj.castShadow = false;
       obj.receiveShadow = false;
-      obj.material = lowPowerSoftwareGl
-        ? new THREE.MeshBasicMaterial({
-            color: new THREE.Color(0x233856),
-            transparent: true,
-            opacity: 0.34,
-            depthWrite: false,
-          })
-        : new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color(0x3a567d),
-            emissive: new THREE.Color(0x0c1a36),
-            emissiveIntensity: 0.65,
-            roughness: 0.12,
-            metalness: 0.05,
-            transparent: true,
-            opacity: 0.34,
-            envMapIntensity: 1.0,
-            depthWrite: false,
-          });
+      obj.renderOrder = -1;
+      if (!sharedWindowGlassMat) {
+        sharedWindowGlassMat = lowPowerSoftwareGl
+          ? new THREE.MeshBasicMaterial({
+              name: 'WindowGlass',
+              color: new THREE.Color(0x233856),
+              transparent: true,
+              opacity: 0.34,
+              depthWrite: false,
+            })
+          : new THREE.MeshPhysicalMaterial({
+              name: 'WindowGlass',
+              color: new THREE.Color(0x3a567d),
+              emissive: new THREE.Color(0x0c1a36),
+              emissiveIntensity: 0.65,
+              roughness: 0.12,
+              metalness: 0.05,
+              transparent: true,
+              opacity: 0.34,
+              envMapIntensity: 1.0,
+              depthWrite: false,
+            });
+      }
+      obj.material = sharedWindowGlassMat;
       return;
     }
 
@@ -197,7 +474,7 @@ export function applyCyclesLightmapsToArchive(
       return;
     }
 
-    obj.castShadow = true;
+    obj.castShadow = !isNonShadowCastingArchiveSlab(name);
     obj.receiveShadow = true;
 
     let atlasName = manifest.meshAtlasMap[name];
@@ -218,10 +495,12 @@ export function applyCyclesLightmapsToArchive(
           const cached = clonedCache.get(key);
           if (cached) return cached;
           const lm = new THREE.MeshLambertMaterial({
+            name: m.name,
             color: m.color.clone(),
             map: m.map,
             emissive: m.emissive.clone(),
             emissiveIntensity: m.emissiveIntensity,
+            side: isWatertightArchiveMaterial(m.name) ? THREE.FrontSide : m.side,
           });
           clonedCache.set(key, lm);
           return lm;
@@ -232,6 +511,9 @@ export function applyCyclesLightmapsToArchive(
         for (const m of mats) {
           if (m instanceof THREE.MeshStandardMaterial) {
             m.envMapIntensity = 0.35;
+            if (isWatertightArchiveMaterial(m.name)) {
+              m.side = THREE.FrontSide;
+            }
           }
         }
       }
@@ -256,16 +538,21 @@ export function applyCyclesLightmapsToArchive(
           col.setHSL(hsl.h, hsl.s * 0.62, hsl.l * 0.66);
         }
         const swMat = new THREE.MeshLambertMaterial({
+          name: srcMat.name,
           color: col,
           map: srcMat.map,
           lightMap: lmTex,
           lightMapIntensity: manifest.lightmapScale * Math.PI * 0.44,
+          side: isWatertightArchiveMaterial(srcMat.name) ? THREE.FrontSide : srcMat.side,
         });
         clonedCache.set(cacheKey, swMat);
         return swMat;
       }
 
       const mat = srcMat.clone();
+      if (isWatertightArchiveMaterial(srcMat.name)) {
+        mat.side = THREE.FrontSide;
+      }
       patchCyclesLightmapMaterial(mat, lmTex, manifest.lightmapScale, false);
       clonedCache.set(cacheKey, mat);
       return mat;

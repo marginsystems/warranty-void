@@ -17,7 +17,7 @@ import {
  * - Visceral horizontal VHS/trauma distortion glitch during jumpscare catch!
  * - Smooth curved eyelid blink shutter (Gary mode) & dud-grenade flashbang whiteout
  */
-class HorrorFilmPass extends Pass {
+export class HorrorFilmPass extends Pass {
   private readonly fsQuad: FullScreenQuad;
   readonly material: THREE.ShaderMaterial;
 
@@ -25,6 +25,8 @@ class HorrorFilmPass extends Pass {
     super();
     this.needsSwap = false;
     this.material = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
       uniforms: {
         tDiffuse: { value: null },
         uTime: { value: 0 },
@@ -231,6 +233,7 @@ export interface HorrorPostPipeline {
   readonly composer: EffectComposer;
   readonly bloomPass: UnrealBloomPass | null;
   readonly smaaPass: SMAAPass | null;
+  readonly filmPass: HorrorFilmPass;
 }
 
 export function createHorrorPostPipeline(
@@ -301,6 +304,7 @@ export function createHorrorPostPipeline(
     composer,
     bloomPass,
     smaaPass,
+    filmPass,
     render({ time, danger, scare = 0, blink, flash, lightning = 0, crouch = 0, exposure = 1.08 }) {
       filmPass.material.uniforms.uTime.value = time;
       filmPass.material.uniforms.uDanger.value = danger;
